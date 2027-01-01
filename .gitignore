@@ -1,3 +1,7 @@
 /target
 /replays
 /balance_report.ron
+.DS_Store
+__pycache__/
+*.pyc
+*.blend1

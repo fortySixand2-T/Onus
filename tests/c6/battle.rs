@@ -262,3 +262,59 @@ fn both_sides_of_a_plan_field_the_player_on_his_faction_and_the_attacker_on_the_
         }
     }
 }
+
+/// The General's fall decides the battle on that very tick. Where he is drawn
+/// from sprite sheets the battle is held until his death has been seen, and
+/// then ends as it would have; the wreck goes with the field.
+#[test]
+fn the_death_that_decides_a_battle_is_seen_before_it_ends() {
+    use bevy::time::TimeUpdateStrategy;
+    use onus::unit_sprites::{add_unit_sprites, SpritesFile, UnitArt, Wreck};
+
+    let end = |sprites: bool| {
+        let mut app = to_battle(1, None);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(16)));
+        if sprites {
+            // Every General on the field drawn from sheets, whoever he is.
+            let content = app.world().resource::<Content>().clone();
+            let defs: Vec<String> = content
+                .generals
+                .iter()
+                .map(|g| format!("(unit: \"{}\", ranks: 0, cell_px: 8, size: 8.0, shadow: (1.0, 1.0))", g.id))
+                .collect();
+            let text = format!(
+                "(units: [{}], rates: (idle: 6.0, travel: 12.0, attack: 15.0, death: 12.0), \
+                 windup_ticks: 12, death_hold_secs: 0.8)",
+                defs.join(",")
+            );
+            let file = SpritesFile::from_ron(&text, &content).unwrap();
+            app.insert_resource(UnitArt::new(file, &content, Handle::default(), |_| Handle::default(), |_| true));
+            app.add_systems(Update, onus::ui::attach_visuals);
+            add_unit_sprites(&mut app);
+        }
+        headless::tick(&mut app, 5);
+        // As the sim's death pass does it.
+        let world = app.world_mut();
+        let mut generals = world.query_filtered::<(Entity, &Faction), With<General>>();
+        let mine: Vec<Entity> = generals.iter(world).filter(|(_, f)| **f == PLAYER_FACTION).map(|(e, _)| e).collect();
+        assert!(!mine.is_empty());
+        for e in mine {
+            world.despawn(e);
+        }
+        let mut updates = 0;
+        while app.world().contains_resource::<LiveBattle>() {
+            headless::tick(&mut app, 1);
+            updates += 1;
+            assert!(updates < 1_000, "the battle never ended");
+        }
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Wreck>().iter(world).count(), 0, "no wreck outlives the field");
+        (updates, sess(&app).campaign.state_hash())
+    };
+    let (at_once, plain) = end(false);
+    let (held, drawn) = end(true);
+    assert!(at_once <= 3, "without sprites it ends at once: {at_once}");
+    // Eight frames at 12 a second and the 0.8 s hold, at 16 ms a frame.
+    assert!((80..110).contains(&held), "held for the death: {held} frames");
+    assert_eq!(plain, drawn, "and the outcome is the same");
+}

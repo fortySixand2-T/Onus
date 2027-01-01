@@ -429,6 +429,7 @@ fn clear_field(world: &mut World) {
     for e in gone {
         world.despawn(e);
     }
+    crate::unit_sprites::clear(world);
     world.remove_resource::<BattleState>();
     world.remove_resource::<AuraField>();
     world.remove_resource::<crate::sim::ai::BattleAiJournal>();
@@ -518,7 +519,9 @@ fn count_battle_tick(
 }
 
 /// A finished battle: read its outcome off the field, clear the field and
-/// resume the round with it.
+/// resume the round with it. It waits for a death being shown to play out
+/// ([`crate::unit_sprites::deaths_done`]); the sim has stopped by then, so the
+/// outcome is the same.
 fn finish_battle(world: &mut World) {
     let Some(live) = world.get_resource::<LiveBattle>().filter(|l| l.done).cloned() else {
         return;
@@ -586,6 +589,8 @@ pub fn add_campaign_client(app: &mut App, sim: impl ScheduleLabel + Clone) {
             .run_if(crate::sim::may_tick)
             .run_if(resource_exists::<LiveBattle>),
     );
+    // A death is seen before the battle it decided is cleared.
+    app.configure_sets(Update, crate::unit_sprites::UnitSprites.before(finish_battle));
     let session = resource_exists::<CampaignSession>;
     app.add_systems(
         Update,
@@ -593,7 +598,7 @@ pub fn add_campaign_client(app: &mut App, sim: impl ScheduleLabel + Clone) {
             story_keys.run_if(in_state(Screen::Story)).run_if(session),
             map_keys.run_if(in_state(Screen::Map)).run_if(session),
             diplomacy_keys.run_if(in_state(Screen::Diplomacy)).run_if(session),
-            (field_battle, battle_keys, finish_battle)
+            (field_battle, battle_keys, finish_battle.run_if(crate::unit_sprites::deaths_done))
                 .chain()
                 .after(crate::sim::replay::record_state_hash)
                 .run_if(in_state(Screen::Battle))

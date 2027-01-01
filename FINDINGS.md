@@ -8202,3 +8202,90 @@ may revise it.
 - how long the window pauses while a round's AI battles resolve;
 - whether the keys feel right;
 - whether the battle panel (top left) hides any of the field, and how retreating feels.
+
+## F-100 — Baked unit sprites: the Ley-Warden as the first (ART step 1, client only)
+
+**Built.** `assets/data/unit_sprites.ron` lists the units drawn from sprite sheets (one so far:
+`general_focus`) and `src/unit_sprites.rs` plays them, in the skirmish, the campaign's battles and
+`cargo run -- showcase`. A unit that is not listed, or whose sheets have not loaded, keeps its
+coloured square. The sheets are baked from the animated model by
+`assets/art/blender/onus-generals/anim/bake_sprites.py` (see `assets/art/design/onus_art_handover.md`).
+
+**Decisions.**
+- S1. The sim says nothing about animation. The client works the clip out from what a tick did:
+  `Position` changed (move); `AttackCooldown` rose (a blow landed, so the hit frame shows on that
+  tick); a `Target` with the cooldown nearly out (wind-up); gone from the field (death). A unit's
+  first blow has no wind-up, since nothing announces it.
+- S2. Clips are chosen once per sim tick and run on the frame clock, so a display faster than 60 Hz
+  does not see "not moving" between ticks.
+- S3. Gone from the field is a death unless the unit is in `BattleState::escaped`, or the field was
+  cleared (`unit_sprites::clear`, called by the campaign's `clear_field`).
+- S4. The fall of a side's last General decides the battle on that tick, and the campaign cleared
+  the field in the same frame, so the one death that matters most was never seen. `finish_battle`
+  now waits for deaths being shown (about 1.5 s). The sim has already stopped, so the outcome is the
+  same; without sprites nothing waits. A skirmish never clears its field, so wrecks stay.
+- S5. Figures are drawn above the flat squares and sorted among themselves by height on the screen.
+  Sorting figures against squares can wait until there are more figures.
+- S6. A wreck and a unit's extra layers are client entities spawned during a battle, so they take
+  entity slots. `a_battle_plays_the_same_with_and_without_sprites` compares every tick's state hash
+  over one battle. Ids for units made on the *same* tick follow entity order (`identify`), so a
+  battle that trains units could number two of them differently; live battles are already not
+  tick-identical to the resolver (F-099 S20), and the skirmish has no sprited unit yet. Settle this
+  before a trainable unit gets sheets, because lockstep and replays depend on it.
+
+- S7. He faces the way he travels, and the enemy when he stands or strikes. Facing the target always
+  (the first version) had him slide backwards when ordered out of a fight.
+- S8. The showcase's opponents are Bulwarks. Rippers fell a General before he lands a blow. It opens
+  on a close-up that follows him; Z shows the campaign's battle zoom, where he is about 30 px tall.
+- S9. **2× bake density & 1.5× display scale (2026-12-31).** At `40 px/m` (`192 px` cells), the
+  Ley-Warden looked pixelated on a `2×` Retina Mac: the close-up (`CLOSE_UP = 0.3`) stretched a `192 px`
+  cell across `~457` physical px (`~2.4×` upscale) while battle zoom shrunk thin 1–3 px staves and
+  halo segments into jagged speckles. `bake_sprites.py` now defaults to `PX_PER_M = 80`,
+  `filter_size = 1.4` (smoother AA on thin geometry), and `384 px` cells (`3072 × 3072` RGBA sheets,
+  ~36 MiB uncompressed on GPU per sheet; `4.8 m` ortho framing unchanged). `unit_sprites.ron` draws
+  `general_focus` at `1.5×` modelled scale (`size: 144.0`, `shadow: (51.0, 27.0)`). All 12 Ley-Warden
+  sheets were rebaked sequentially via `blender -b general_focus_anim.blend -P bake_sprites.py -- general_focus 384 <clip>`
+  with zero cropping:
+  - `idle`: base `86px`, `_r1` `145px`, `_r2` `119px`
+  - `move`: base `82px`, `_r1` `136px`, `_r2` `101px`
+  - `attack`: base `46px`, `_r1` `129px`, `_r2` `99px`
+  - `death`: base `9px`, `_r1` `66px`, `_r2` `58px`
+- S10. **Remaining five Generals animated & baked (2026-12-31).** All six Onus Generals now have
+  jointed animated `.blend` files and 72 baked `3072 × 3072` RGBA sprite sheets (`384 px` cells at
+  `80 px/m`, `filter_size = 1.4`, `1.5×` display scale = `size: 144.0`) wired in `unit_sprites.ron`,
+  with zero cropping across every sheet.
+  - Shared rigging/animation helper: `assets/art/blender/onus-generals/anim/anim_kit.py` (no
+    `read_factory_settings()`, connected-island `.glb` splitter, topological hierarchical parenting
+    so nested weapons/ranks inherit limb motion while `pose.free` handles ground-drop deaths cleanly,
+    and 4 hit-flash shapes: `star`, `arc`, `xslash`, `ring`).
+  - Humanoid death clips (`synthesis`, `bulwark`, `endurance`) pivot about `WAIST` (`Z ≈ 1.02–1.05 m`)
+    so the fallen figure stays centred in all 8 facings.
+  - Per-General scripts (`animate_<key>.py`), `.blend` outputs (`general_<key>_anim.blend`), and
+    exact measured bake margins (`base / _r1 / _r2` px):
+    - `general_logistics` (Quartermaster, `shadow: (60.0, 36.0)`): idle `57/69/54`, move `61/84/73`,
+      attack `40/47/45`, death `3/43/32` *(fixed astrolabe finial & spyglass tip classification)*
+    - `general_synthesis` (Heir of Vael, `shadow: (51.0, 27.0)`): idle `35/108/116`, move `24/105/116`,
+      attack `30/96/101`, death `36/81/77`
+    - `general_bulwark` (Forge-Marshal, `shadow: (58.0, 30.0)`): idle `58/87/82`, move `52/83/76`,
+      attack `1/55/80`, death `28/38/85` *(attack `1px` is outer edge of amber shockwave ring, unclipped;
+      fixed `head` `z > 1.79` & groin tabard split)*
+    - `general_frenzy` (Brood-Mother, `shadow: (60.0, 34.0)`): idle `57/135/128`, move `51/125/128`,
+      attack `50/105/106`, death `23/102/92`
+    - `general_endurance` (Ash-Keeper, `shadow: (51.0, 27.0)`): idle `69/77/78`, move `58/72/62`,
+      attack `15/59/50`, death `22/39/38` *(tightened falling staff rest pose to clear `r1`/`r2` brazier)*
+  - Reproduce any General from `assets/art/blender/onus-generals/anim/`:
+    `blender -b --factory-startup -P animate_<key>.py` then
+    `blender -b general_<key>_anim.blend -P bake_sprites.py -- general_<key> 384 <clip>` (sequentially).
+
+- S11. **Sheets load when a General takes the field (2026-12-31).** All 72 were loaded at startup,
+  2.5 GiB uncompressed on the GPU, in every mode. `UnitArt::request` now asks for a unit's sheets when
+  the unit appears, and only for the rank layers it wears; `release_unused` drops them once no such unit
+  or wreck is on the field. Two Generals cost 8 sheets (288 MiB) at plain rank and 24 (864 MiB) at top
+  rank; a skirmish loads none. `only_the_sheets_on_the_field_are_in_memory` counts the images through
+  the real asset server (73 before the change, 17 after, 1 once the field is cleared). The cost: a
+  General is a square for the moment his sheets take to load at the start of each battle (0.3 s for two
+  on the build box), where before it was only at startup.
+
+**For the user on the Mac (not judged by the harness):** whether it reads at battle zoom, the glide,
+turn and strike, the violet's strength, the size against the squares, and whether the 1.5 s hold at
+the end of a battle feels right.

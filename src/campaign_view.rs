@@ -17,6 +17,7 @@ use crate::campaign_client::{
     battle_text, diplomacy_text, map_text, over_text, story_text, CampaignSession, LiveBattle, Screen,
 };
 use crate::client::{nation_color, ClickTracker, CursorWorld, DragState};
+use crate::unit_sprites::{add_unit_sprites, UnitSprites};
 use crate::{input, ui};
 
 /// Where the map is drawn: layout units are scaled and shifted right, so
@@ -29,7 +30,7 @@ const ROAD_COLOR: Color = Color::srgb(0.45, 0.45, 0.45);
 const CURSOR_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
 const RAISE_COLOR: Color = Color::srgb(0.95, 0.95, 0.95);
 /// The camera's zoom on a battle: the bases are 1500 apart.
-const BATTLE_SCALE: f32 = 1.4;
+pub(crate) const BATTLE_SCALE: f32 = 1.4;
 
 /// The text panel.
 #[derive(Component)]
@@ -41,10 +42,7 @@ pub struct CityLabel(pub usize);
 
 /// Register the view on `app` (the shipped campaign app only).
 pub fn add_campaign_view(app: &mut App) {
-    app.init_resource::<CursorWorld>()
-        .init_resource::<DragState>()
-        .init_resource::<ClickTracker>()
-        .add_systems(Startup, spawn_view)
+    app.add_systems(Startup, spawn_view)
         .add_systems(
             Update,
             (
@@ -54,6 +52,26 @@ pub fn add_campaign_view(app: &mut App) {
                 draw_map.run_if(in_state(Screen::Map).or_else(in_state(Screen::Diplomacy))),
             ),
         )
+        .configure_sets(
+            Update,
+            BattleView
+                .run_if(in_state(Screen::Battle))
+                .run_if(resource_exists::<LiveBattle>),
+        );
+    add_battle_view(app);
+}
+
+/// Everything [`add_battle_view`] registers.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BattleView;
+
+/// Register a battle's input and presentation on `app`, all in [`BattleView`]:
+/// the campaign's battles and the showcase's (F-004).
+pub fn add_battle_view(app: &mut App) {
+    app.init_resource::<CursorWorld>()
+        .init_resource::<DragState>()
+        .init_resource::<ClickTracker>()
+        .configure_sets(Update, UnitSprites.in_set(BattleView))
         .add_systems(
             Update,
             (
@@ -72,9 +90,9 @@ pub fn add_campaign_view(app: &mut App) {
                 ui::show_wells,
                 ui::draw_well_rings,
             )
-                .run_if(in_state(Screen::Battle))
-                .run_if(resource_exists::<LiveBattle>),
+                .in_set(BattleView),
         );
+    add_unit_sprites(app);
 }
 
 /// The map at its own scale; a battle drawn back to show both bases.

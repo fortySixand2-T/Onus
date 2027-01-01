@@ -38,8 +38,10 @@ pub mod pentagon;
 pub mod replay_io;
 pub mod report;
 pub mod setup;
+pub mod showcase;
 pub mod sim;
 pub mod ui;
+pub mod unit_sprites;
 
 use crate::client::*;
 use crate::sim::*;
@@ -108,6 +110,7 @@ pub fn build_app() -> App {
                 ui::draw_well_rings,
             ),
         );
+    unit_sprites::add_unit_sprites(&mut app);
     add_nation_pick(&mut app);
     add_sim_systems(&mut app, FixedUpdate);
     add_replay_writer(&mut app, replay_config);

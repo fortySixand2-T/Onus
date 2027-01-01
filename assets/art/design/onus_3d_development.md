@@ -1,0 +1,176 @@
+# Onus: developing 3D units
+
+2026-12-31 · Companion to [the art handover](onus_art_handover.md)
+
+## The approach: model in 3D, play in 2D
+
+Each unit is modelled and animated in Blender, then rendered from a fixed 55° camera into sprite sheets. The game draws the sheets, so units have depth, lighting and eight facings while the map stays flat.
+
+This suits Onus for three reasons:
+
+- **The rules don’t change.** Ranges stay true circles, mouse picking still works, and replays and lockstep are unaffected.
+- **Units are small on screen.** The Ley-Warden is about 45 px tall at battle zoom, where real-time 3D detail would be lost.
+- **The models keep their value.** The same Blender files can feed a real-time 3D version later.
+
+Real-time 3D is worth its cost only if you want a camera that rotates or tilts, or close-ups during play. It would need a 3D camera, new mouse picking, lights and terrain in the client. The simulation could stay as it is.
+
+## The pipeline, from model to match
+
+1. **Model** in Blender: separate moving parts, pivots at the joints.
+2. **Animate** in Blender: four clips, 8 frames each, hit on frame 4.
+3. **Bake** with `bake_sprites.py`: render 8 directions into sprite sheets.
+4. **List** in `unit_sprites.ron`: one line per unit with its cell, size, ranks and shadow.
+5. **Judge in the game** with `cargo run`: does it read at battle zoom? If not, go back to step 2,
+   adjust and rebake. If so, start the next unit with the same camera, light and scale.
+
+All **six Generals** (`general_focus`, `general_logistics`, `general_synthesis`, `general_bulwark`, `general_frenzy`, `general_endurance`) have completed all steps: animated `.blend` files via `animate_<key>.py` + shared `anim_kit.py`, **72 baked `3072 × 3072` RGBA sheets** (`384 px` cells at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` (`FINDINGS.md`, F-100 S9–S10). Ordinary units have concept images only.
+
+## Model it so it can move
+
+Make every moving part a separate object with its pivot at the joint. Legs, arms, turrets and rings then only need to rotate, so no skeleton or skin weights are required.
+
+| Setting | Value |
+| --- | --- |
+| Scale | 1 metre in Blender = 20 map units |
+| Position | feet on Z = 0, centred on the origin |
+| Front | faces -Y; the character’s left is +X |
+| Height | ordinary units 1.05–2.05 m; Generals 2.2–2.8 m |
+| Sprite cell | ordinary units 256 px; Generals 384 px *(at 80 px/m)* |
+| Floor or plinth | none; the game draws the shadow |
+
+Design for the size it will be seen at:
+
+- **Outline first.** It should be recognisable as a solid black shape at 20 px per metre.
+- **Exaggerate depth.** The Ley-Warden looks thin from the side, so give new units a strong side view.
+- **Keep thin parts thick.** Rings, blades and staves disappear first.
+- **Put team colour on top-facing surfaces**, because the camera looks down.
+- **Turn glow down.** Sprites have no bloom, and strong violet clips to pink. The Ley-Warden uses 42% of its original glow.
+
+The six General models each have one body mesh and one weapon mesh, so they must be split before they can move. Their builder scripts and shared shape helpers (`kit.py`) are in `assets/art/blender/onus-generals/builders/`.
+
+## Animate four clips of eight frames
+
+Every unit needs `idle`, `move`, `attack` and `death`, each exactly 8 frames long.
+
+| Clip | Speed | Loops | What must read |
+| --- | --- | --- | --- |
+| `idle` | 6 fps | yes | breathing, hovering or engine shake |
+| `move` | 12 fps | yes | weight: a slow stomp or a fast sprint |
+| `attack` | 15 fps | no | frames 1–3 wind up, **frame 4 hits**, 5–8 recover |
+| `death` | 12 fps | no | it falls and the glow goes out; frame 8 is the wreck |
+
+The game deals damage in a single instant and shows frame 4 at that moment. A hit drawn on any other frame will look out of step.
+
+### Set up the Blender file
+
+The bake script expects three things:
+
+1. An empty object named `root`, with no animation, that everything hangs under. The script turns it to get the eight directions.
+2. A timeline marker on the first frame of each clip, named after the clip. The Ley-Warden’s start at frames 1, 11, 21 and 31.
+3. A custom property `layer` on every mesh: `base` for the figure, `r1` or `r2` for a General’s rank upgrades.
+
+### Make the motion read
+
+- **Push poses further than feels natural.** At 45 px, small movements disappear.
+- **Let loose parts lag.** Cloth, tails and floating pieces should follow the body slightly late.
+- **Close the loops.** Frame 8 should lead into frame 1 without repeating it.
+- **Add one strong shape on the hit**, such as the Ley-Warden’s flash where the staves cross.
+
+`animate_focus.py` is the worked example. It splits the Ley-Warden into parts, poses each clip and saves `general_focus_anim.blend`. You can retouch that file by hand, but running the script again overwrites your edits.
+
+The other five Generals each have their own `animate_<name>.py`, built on shared helpers in `anim_kit.py`. Start a new unit from one of those.
+
+## Bake it and add it to the game
+
+A unit appears in the game once its sheets are baked and it has one line in `unit_sprites.ron`. No Rust code is needed for a unit that uses the four standard clips.
+
+### 1. Bake the sheets
+
+Run this from `assets/art/blender/onus-generals/anim/`, one clip at a time. Parallel bakes were killed on the Mac, probably for lack of memory.
+
+```bash
+blender -b general_focus_anim.blend -P bake_sprites.py -- general_focus 384 attack
+```
+
+The values after `--` are the unit’s id, the cell size in pixels and the clip. Leave the clip out to bake all four in turn.
+
+Each finished sheet prints a `BAKED` line with its margin. If a line says `CROPPED`, something touched the cell’s edge: pull the pose in or use a larger cell.
+
+### 2. Check the files
+
+Sheets are saved as `assets/sprites/<id>/<id>_<clip>.png`, with `_r1` and `_r2` versions for a General’s ranks. Each has 8 frames across and 8 directions down: S, SE, E, NE, N, NW, W, SW.
+
+Use the exact id from `units.ron`: `ripper`, not `unit_ripper`.
+
+### 3. List the unit
+
+Add a line to `units` in `assets/data/unit_sprites.ron`. The first line below is the Ley-Warden’s; the second is an example for the Ripper, whose shadow size is a guess to tune by eye.
+
+```rust
+(unit: "general_focus", ranks: 2, cell_px: 384, size: 144.0, shadow: (51.0, 27.0)),
+(unit: "ripper", ranks: 0, cell_px: 256, size: 96.0, shadow: (36.0, 18.0)),
+```
+
+- `ranks` is the number of rank layers: 2 for Generals, 0 for ordinary units.
+- `size` is the cell’s width on the map. At `80 px/m`, `cell_px / 4` is `1.0×` modelled scale; `144.0` (Generals) and `96.0` (ordinary units) draw at **`1.5×`** so figures stay readable at battle zoom (`FINDINGS.md`, F-100 S9).
+- `shadow` is the width and height of the soft oval underneath.
+
+### 4. Look at it
+
+```bash
+cargo run --bin onus -- showcase
+```
+
+*(The repo defines three binaries — `balance`, `netpeer`, and `onus` — so pass `--bin onus`.)*
+
+The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels around it. Press Z for battle zoom and T to order a retreat. See the other Generals in campaign battles with `cargo run --bin onus -- campaign`, and ordinary units in a normal match with `cargo run --bin onus`.
+
+## Check each unit before starting the next
+
+- [ ] Recognisable at battle zoom, not only close up
+- [ ] Not confusable with another unit of the same craft
+- [ ] Faces the right way in all eight directions
+- [ ] Loops have no visible jump, and nothing is cropped
+- [ ] The hit lands as the enemy takes damage
+- [ ] Death leaves a dark wreck on the ground
+- [ ] The full test suite passes on the Ubuntu box
+
+### If something looks wrong
+
+| What you see | Likely cause |
+| --- | --- |
+| The unit is still a coloured square | a sheet is missing or misnamed, or the unit isn’t listed |
+| Every unit is a coloured square | `unit_sprites.ron` has an error; the terminal names it |
+| The bake stops with a `layer` error | a mesh has no `layer` property |
+| Glow looks pink or white | emission is too strong |
+| No assets load when you run the built program directly | start it with `cargo run`, or set `BEVY_ASSET_ROOT` to the repo folder |
+
+### Known limits
+
+- **Trainable units need one fix first.** Wrecks and rank layers can change the order in which units trained on the same tick are numbered. Lockstep and replays depend on that order (`FINDINGS.md`, F-100 S6).
+- **Team colour isn’t drawn yet.** The bake script can make a separate team layer, but the game doesn’t tint or show one.
+- **A unit’s first strike has no wind-up**, because nothing in the game announces it.
+- **Coloured squares can overlap sprites** until every unit has art.
+- **Buildings and resources aren’t supported yet.** The sprite player handles units and Generals only.
+- **A General is briefly a coloured square when a battle starts.** Sheets load only when a unit takes the field and are freed afterwards, because all 72 together would need 2.5 GiB of graphics memory (`FINDINGS.md`, F-100 S11).
+
+## What to build next
+
+Judge the six Generals in battle before modelling anything else. Changing the angle, scale or frame rate now means rebaking 72 sheets, and every new unit adds more.
+
+1. **Ground:** an ash ground tile and side-colour rings, so units look like they stand on something.
+2. **Army:** Ripper and Bulwark first, then Sentinel, Ravager, Arclight and Worker. This needs the numbering fix, team colour, and extra Worker clips for gathering and carrying.
+3. **Base:** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well.
+4. **Effects:** start with the 2× counter hit, which nothing on screen shows today.
+5. ~~**The other five Generals.**~~ **Done (2026-12-31, F-100 S10):** all 6 Generals are animated, baked (`384 px`), and wired in `unit_sprites.ron`.
+
+Concepts and image prompts for the buildings, resources, ground and effects are in `assets/art/design/onus_art_handover.md`.
+
+### Decisions to make
+
+- [x] **Unit size:** keep the Ley-Warden at modelled scale, or draw it 1.5× larger?
+
+  Decided (2026-12-31, F-100 S9): **1.5×** (`size: 144.0`, `shadow: (51.0, 27.0)`), rebaked at `2×` density (`80 px/m`, `384 px` cells, `filter_size: 1.4`) to stay crisp on Retina displays.
+- [ ] **Look:** are the camera angle, glow and animation speeds right?
+
+  Recommended: settle all three before the first ordinary unit, because every sheet shares them.
