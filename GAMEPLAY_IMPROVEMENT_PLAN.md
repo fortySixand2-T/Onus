@@ -1,6 +1,6 @@
 # Onus — Gameplay Improvement Plan
 
-> **Date:** 2026-12-31 · **Status:** Proposal (parallel track alongside 2.5D art pipeline)  
+> **Date:** 2026-12-31 · **Status:** Active — G1 core & G2 readability core **Done** on branch `gameplay1-controls-fx` (F-103)  
 > **Scope:** Client UX, RTS controls, combat feel, tactical terrain, AI depth, and strategic balance across skirmish, showcase, and campaign modes.  
 > **Invariant:** `src/sim/` remains strictly render-free, 60 Hz fixed-timestep, and deterministic (`CLAUDE.md`). Stats and balance levers stay in `assets/data/*.ron`.
 
@@ -41,26 +41,22 @@ flowchart LR
 
 ### P0 — Milestone G1: Core RTS Controls, Camera & Responsiveness
 *Goal: Make Onus immediately feel like a crisp, responsive modern RTS.*
+> **Status (2026-12-31, `gameplay1-controls-fx` / F-103):** Core shipped (**Done**: `src/camera.rs`, `src/input.rs`, `src/client.rs`, `src/ui.rs`, `src/showcase.rs`, `src/sim/{mod,combat,battle,replay}.rs`). Remaining G1 items: minimap, `H` Hold Position, `Shift`-queued orders, building rally points.
 
 1. **Skirmish & Battle Camera Controller** *(client-only, zero golden impact)*
-   - Add `WASD` / arrow-key panning, middle-mouse drag, optional edge scrolling, scroll-wheel zoom clamped to battlefield bounds, and `Space`/`Home` jump to HQ.
-   - Replace static `Camera2d` in `src/setup.rs` and enhance `src/campaign_view.rs` battle camera (`follow_or_overview` stays available in showcase).
-   - Add a compact bottom-right clickable **minimap** showing ground bounds, HQs, ley-wells, friendly/enemy dots, and current camera viewport box.
+   - **Done (`gameplay1-controls-fx`):** Arrow-key panning (scaled by zoom), middle-mouse drag, scroll-wheel zoom (`Line` + macOS `Pixel`), `+`/`-` zoom, `Home` recenter on player General/HQ, clamped battlefield bounds (`src/camera.rs`), transition-only `frame_camera` in `src/campaign_view.rs`.
+   - *Remaining:* optional edge scrolling and compact bottom-right clickable **minimap**.
 2. **Faction-Filtered Selection & Sprite-Scaled Hitboxes** *(client-only)*
-   - `src/input.rs::selection`: filter box-drag and double-click type-select to `PLAYER_FACTION` units only. Single-clicking an enemy selects it in **inspect mode** (red outline, shows stats/HP, cannot receive orders).
-   - Update `half_extent` to read from `UnitArt` (`size` / shadow footprint) so `144 px` Generals and `96 px` ordinary units click accurately.
-   - Double-click type-select filters to visible viewport (as noted in `src/input.rs` comment once panning lands).
+   - **Done (`gameplay1-controls-fx`):** `src/input.rs::selection` filters box-drag and `UnitDefIdx`-aware double-click to `PLAYER_FACTION` units only; single-clicking an enemy selects it in **inspect mode** (crimson outline in `src/ui.rs`). `half_extent` reads `UnitArt::sprite_size` and building sizes.
+   - *Remaining:* double-click viewport filter.
 3. **Bind Missing RTS Command Staples** *(mostly client-only; 1–2 small additive `Order` variants)*
-   - **`A` + Left-Click → `Order::AttackMove`:** already implemented in `src/sim/` (B4 F-048) for AI — wire human cursor targeting mode in `src/input.rs` immediately!
-   - **Right-Click Enemy → `Order::AttackTarget`:** additive sim order so players can focus-fire key enemies (e.g., sniping Arclights with Rippers or targeting a wounded General) instead of right-clicking the ground beneath them.
-   - **`S` Stop / `H` Hold Position:** additive lightweight orders/states so units hold chokepoints or cancel unwanted chases.
-   - **Control Groups (`Ctrl+1..9` assign, `1..9` recall, double-tap center):** remap building train keys from `Digit1..3` (`src/client.rs::TRAIN_KEYS`) to a `Q`/`W`/`E` grid so number keys are free for armies.
-   - **`Shift`-Queued Orders:** client-side waypoint/command queue advancing when units become idle (keeps `src/sim/` minimal).
-   - **`.` Idle Worker Cycle** & **Building Rally Points** (right-click while a building is selected sets spawn destination).
+   - **Done (`gameplay1-controls-fx`):** **`A` + Left-Click → `Order::AttackMove`** (or `AttackTarget` on enemy); **Right-Click Enemy → `Order::AttackTarget`** (additive sim order with F-008 cleanup); **`S` Stop (`Order::Stop`)**; **Control Groups (`Ctrl+1..9` assign, `1..9` recall, double-tap center)** with **`Q`/`W`/`E` alt train keys** (`TRAIN_ALT_KEYS`); **`.` Idle Worker Cycle**.
+   - *Remaining:* `H` Hold Position, **`Shift`-Queued Orders**, **Building Rally Points**.
 4. **Build Placement Ghost Preview** *(client-only)*
-   - Replace blind hotkey placement (`B`/`N`/`M` at cursor) with click-to-place ghost mode showing valid/invalid footprint, Alloy cost, and hotkey cancel (`Esc` / right-click).
+   - **Done (`gameplay1-controls-fx`):** Click-to-place ghost mode with `Esc`/right-click cancel (`src/input.rs`, `src/battle_fx.rs`).
 5. **Showcase Ergonomics** *(client-only, `src/showcase.rs`)*
-   - Add `R` instant battle restart, `Space` pause/resume, `[` / `]` sim speed (`0.5×` / `1×` / `2×`), and closer starting spacing so first contact happens in ~4 s instead of ~16 s.
+   - **Done (`gameplay1-controls-fx`):** `R` instant battle restart (full state/FX reset), `Space` pause/resume (`TickGate`), `[` / `]` sim speed (`30`/`60`/`120` Hz), `Z` follow/overview toggle yielding to manual pan.
+   - *Remaining:* closer starting spacing (~4 s contact).
 
 **G1 Touchpoints:** `src/input.rs`, `src/client.rs`, `src/setup.rs`, `src/ui.rs`, `src/showcase.rs`, `src/camera.rs` (new), `src/sim/mod.rs` + `src/sim/replay.rs` (only for additive `AttackTarget`/`Stop`/`Hold` variants, keeping existing goldens green).
 
@@ -68,22 +64,17 @@ flowchart LR
 
 ### P1 — Milestone G2: Combat Feel, Readability & Counter-Pentagon Juice
 *Goal: Make every fight visually loud, readable at battle zoom, and unmistakably driven by the 2× counter-pentagon.*
+> **Status (2026-12-31, `gameplay1-controls-fx` / F-103):** Readability core shipped (**Done**: zero-entity Gizmos layer in `src/battle_fx.rs`). Remaining G2 items: sprite-sheet FX (`fx_*`), hit-flash/screen-shake, deterministic soft unit separation & formations, and audio.
 
-1. **Floating HP Bars** *(client-only)*
-   - Crisp world-space HP bars (`src/hud.rs` or `src/ui.rs`) drawn above: Generals (always), HQs/buildings (always or when damaged), selected units (always), and any damaged unit.
-   - Segmented tick marks for high-defense/high-HP pools (Bulwarks, Ravagers, HQs) + brief red/white damage-drain trail.
+1. **Floating HP Bars** *(client-only)* — **Done (`gameplay1-controls-fx`):** world-space HP bars above Generals, buildings, selected, and damaged units, segmented ticks for `max >= 160`, and gold aura buff pip (`src/battle_fx.rs`).
 2. **2× Nemesis Counter & Craft Combat VFX** *(client-only, driven from per-tick sim diffs)*
-   - Bake and play the sheets specified in `assets/art/design/onus_art_handover.md` §5.4:
-     - **`fx_nemesis`** (top priority): bold shield-shatter burst + floating **`"2×!"`** / counter callout on every Nemesis hit (Arclight→Bulwark, Bulwark→Ravager, Ravager→Sentinel, Sentinel→Ripper, Ripper→Arclight).
-     - **`fx_beam`**: continuous violet-white laser stretched from Arclight to target.
-     - **`fx_muzzle` / `fx_slash` / `fx_slam` / `fx_hit`**: craft-matched hit tells triggered on `AttackCooldown` rise + `Target` position.
-     - Brief white hit-flash tint on damaged sprites (`0.08 s`) and subtle micro-hitstop / screen shake on General death & HQ destruction.
+   - **Done (`gameplay1-controls-fx`, Gizmos core):** craft-matched attack VFX on `AttackCooldown` rise (`Beam`, `Bolt`, `Slash`, `Slam`), **`NemesisCrit` starburst + rising geometric `2X` glyph**, `HitSpark` on HP drop, and `DeathBurst` on death (`src/battle_fx.rs`).
+   - *Remaining:* baked sprite-sheet FX (`assets/sprites/fx/*`), `0.08 s` white hit-flash tint, and subtle micro-hitstop / screen shake on General/HQ death.
 3. **Diegetic General Aura Rings & Synthesis Indicator** *(client-only, reading `AuraField`)*
-   - Translucent tinted ground ellipse showing each General's live aura radius (wider when ranked up!).
-   - Subtle overhead buff pip/icon on units currently boosted by an aura or House Vael's mixed-army Synthesis triad bonus.
+   - **Done (`gameplay1-controls-fx`):** live General aura radius rings + overhead gold buff pip when `AuraField::get(e) != StatBonus::NONE`.
+   - *Remaining:* dedicated Synthesis triad indicator.
 4. **Order Confirmation Decals & Target Lines** *(client-only)*
-   - Short expanding green chevron on `MoveTo`, red pulsing reticle on `AttackMove`/`AttackTarget`, amber ring on `Gather`.
-   - Holding `Shift` or selecting units draws thin faded path/target lines so players know where squads are committed.
+   - **Done (`gameplay1-controls-fx`):** expanding order confirmation decals (`Move`, `AttackMove`, `AttackTarget`, `Gather`, `Place`), selected-unit order lines, and `AttackMove`/build-ghost cursor indicators.
 5. **Deterministic Soft Unit Separation & Formation Spacing** *(sim-touching — versioned/gated milestone)*
    - Compute deterministic formation grid offsets on group `MoveTo`/`AttackMove` in `apply_commands` so armies spread into readable battle lines instead of stacking on one pixel.
    - Apply gentle deterministic soft push-apart via `SpatialGrid` during `src/sim/mod.rs::movement` (respecting `TileGrid` walkability when active).
@@ -152,8 +143,7 @@ flowchart LR
 
 ## 5. Recommended Next Order of Execution
 
-1. Finish **Step 3 art (`art3-army`)** (`F-100 S6` fix + `_team` layer + `bulwark` & `ripper` sprites).
-2. Land **G1 quick wins** right alongside ongoing unit art (`sentinel`, `ravager`, `arclight`, `worker`):
-   - Camera pan/zoom + showcase `R`/`Space`/speed + faction-filtered selection + `A`-click `AttackMove` + right-click `AttackTarget` + build placement ghost.
-3. Land **G2 readability core** (`fx_nemesis` 2× counter flash + HP bars + General aura rings + order decals) — this single step yields the biggest perceptual jump in gameplay quality.
-4. Land **G2 separation/formations + audio**, followed by **G3 terrain maps** and **G4 HUD + `F-091`/`F-096` balance closure**.
+1. **Done (`art3-army`):** Step 3 art (`F-100 S6` fix + `_team` layer + `bulwark` & `ripper` sprites).
+2. **Done (`gameplay1-controls-fx` / F-103):** **G1 core + G2 readability core** (camera pan/zoom + showcase `R`/`Space`/`[`/`]` + faction-filtered selection + `A`-click `AttackMove` + right-click `AttackTarget` + `S` Stop + build ghost + `Ctrl+1..9` + `Q/W/E` + `.` idle worker + zero-entity Gizmos HP bars, `2X` Nemesis burst, craft attacks, aura rings, order decals).
+3. **Next:** continue remaining Step 3 unit art (`sentinel`, `ravager`, `arclight`, `worker`) **and/or** next gameplay slice (audio, soft unit separation & formations, minimap, `H` Hold / `Shift`-queues / rally points).
+4. Followed by **G3 terrain maps** and **G4 HUD + `F-091`/`F-096` balance closure**.

@@ -85,6 +85,12 @@ pub struct ResourceNode {
     pub amount: u32,
 }
 
+/// Explicit enemy focus-fire target commanded via [`Order::AttackTarget`].
+/// Cleared automatically when the target dies, on explicit MoveTo/AttackMove/
+/// Gather/Stop/Retreat orders, or if the target is not an enemy.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusTarget(pub Entity);
+
 /// Where a unit is currently ordered to move. Removed on arrival.
 #[derive(Component)]
 pub struct MoveTarget(pub Vec2);
@@ -552,6 +558,17 @@ pub enum Order {
         units: Vec<Entity>,
         dest: Vec2,
     },
+    /// Focus-fire an explicit enemy unit or building (G1). Overrides nearest-
+    /// enemy auto-acquire until the target dies or another order replaces it.
+    AttackTarget {
+        units: Vec<Entity>,
+        target: Entity,
+    },
+    /// Halt immediately and drop any move, attack-move, focus-fire, or gather
+    /// order (G1).
+    Stop {
+        units: Vec<Entity>,
+    },
     Gather {
         units: Vec<Entity>,
         node: Entity,
@@ -823,7 +840,7 @@ pub fn apply_commands(
                     // Orders come from the commander; the sim only ever
                     // auto-chases a unit that has none.
                     ent.try_insert(MoveTarget(dest))
-                        .remove::<(Engaging, AttackMoveDest)>();
+                        .remove::<(Engaging, AttackMoveDest, FocusTarget)>();
                     economy::release_gather_job(&mut ent);
                 }
             }
@@ -843,7 +860,44 @@ pub fn apply_commands(
                         continue;
                     };
                     ent.try_insert((MoveTarget(dest), AttackMoveDest(dest)))
-                        .remove::<Engaging>();
+                        .remove::<(Engaging, FocusTarget)>();
+                    economy::release_gather_job(&mut ent);
+                }
+            }
+            Order::AttackTarget { units, target } => {
+                let Some(issuer) = subject_issuer(&owners, attribution, &units) else {
+                    continue;
+                };
+                let Ok(target_faction) = owners.get(target) else {
+                    continue;
+                };
+                if issuer.is_some_and(|f| f == *target_faction) {
+                    continue;
+                }
+                for e in units {
+                    if !commandable(&owners, issuer, e) {
+                        continue;
+                    }
+                    let Ok(mut ent) = commands.get_entity(e) else {
+                        continue;
+                    };
+                    ent.try_insert(FocusTarget(target))
+                        .remove::<(MoveTarget, Engaging, AttackMoveDest)>();
+                    economy::release_gather_job(&mut ent);
+                }
+            }
+            Order::Stop { units } => {
+                let Some(issuer) = subject_issuer(&owners, attribution, &units) else {
+                    continue;
+                };
+                for e in units {
+                    if !commandable(&owners, issuer, e) {
+                        continue;
+                    }
+                    let Ok(mut ent) = commands.get_entity(e) else {
+                        continue;
+                    };
+                    ent.remove::<(MoveTarget, Engaging, AttackMoveDest, FocusTarget)>();
                     economy::release_gather_job(&mut ent);
                 }
             }
@@ -879,7 +933,7 @@ pub fn apply_commands(
                     // The move half of the order applies to everyone in the
                     // selection, and — being an explicit order — ends any chase.
                     ent.try_insert(MoveTarget(node_pos))
-                        .remove::<(Engaging, AttackMoveDest)>();
+                        .remove::<(Engaging, AttackMoveDest, FocusTarget)>();
                     if gathers {
                         // `insert_if_new` on `Carrying` so re-tasking a worker
                         // that is already holding a load never zeroes it. The
@@ -998,6 +1052,16 @@ fn nameable(
         Order::AttackMove { units, dest } => Order::AttackMove {
             units: keep(units, dropped),
             dest,
+        },
+        Order::AttackTarget { units, target } => {
+            ids.id_of(target)?;
+            Order::AttackTarget {
+                units: keep(units, dropped),
+                target,
+            }
+        }
+        Order::Stop { units } => Order::Stop {
+            units: keep(units, dropped),
         },
         Order::Gather {
             units,

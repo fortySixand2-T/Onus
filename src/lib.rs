@@ -25,6 +25,8 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 
 pub mod batch;
+pub mod battle_fx;
+pub mod camera;
 pub mod campaign;
 pub mod campaign_client;
 pub mod campaign_view;
@@ -80,6 +82,9 @@ pub fn build_app() -> App {
         .init_resource::<CursorWorld>()
         .init_resource::<DragState>()
         .init_resource::<ClickTracker>()
+        .init_resource::<CommandMode>()
+        .init_resource::<ControlGroups>()
+        .init_resource::<IdleWorkerCycle>()
         .init_resource::<CommandQueue>()
         .init_resource::<RateReport>()
         .insert_resource(Stockpiles::starting(starting_alloy))
@@ -101,6 +106,10 @@ pub fn build_app() -> App {
                     .after(input::update_cursor)
                     .run_if(sim::victory::match_running)
                     .run_if(client::match_started),
+                input::control_groups_and_idle
+                    .after(input::selection)
+                    .run_if(sim::victory::match_running)
+                    .run_if(client::match_started),
                 ui::attach_visuals,
                 ui::sync_transform,
                 ui::draw_selection,
@@ -112,6 +121,10 @@ pub fn build_app() -> App {
         );
     ground::add_ground(&mut app);
     unit_sprites::add_unit_sprites(&mut app);
+    camera::add_battle_camera(&mut app);
+    app.configure_sets(Update, camera::BattleCameraSet.run_if(client::match_started));
+    battle_fx::add_battle_fx(&mut app);
+    app.configure_sets(Update, battle_fx::BattleFx.run_if(client::match_started));
     add_nation_pick(&mut app);
     add_sim_systems(&mut app, FixedUpdate);
     add_replay_writer(&mut app, replay_config);

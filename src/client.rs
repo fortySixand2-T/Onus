@@ -26,6 +26,8 @@ pub const PLACE_KEYS: [KeyCode; 3] = [KeyCode::KeyB, KeyCode::KeyN, KeyCode::Key
 
 /// Hotkeys for training the Nth unit of a selected building's `produces` list.
 pub const TRAIN_KEYS: [KeyCode; 3] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
+/// Alternate grid hotkeys so control groups (`1..9`) stay usable alongside production.
+pub const TRAIN_ALT_KEYS: [KeyCode; 3] = [KeyCode::KeyQ, KeyCode::KeyW, KeyCode::KeyE];
 
 pub const BUILDING_SIZE: f32 = 56.0;
 pub const BUILDING_COLOR: Color = Color::srgb(0.55, 0.60, 0.75);
@@ -353,3 +355,23 @@ pub struct ClickTracker {
     pub last_time: f32,
     pub last_entity: Option<Entity>,
 }
+
+/// Active modal input mode: `A`-click attack-move targeting or click-to-place
+/// building ghost preview (G1).
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandMode {
+    pub attack_move: bool,
+    pub build_slot: Option<usize>,
+}
+
+/// Control groups `1..=9` (`Ctrl+1..9` assign, `1..9` recall, double-tap center).
+#[derive(Resource, Default, Debug)]
+pub struct ControlGroups {
+    pub groups: [Vec<Entity>; 9],
+    pub last_group: Option<usize>,
+    pub last_time: f32,
+}
+
+/// Round-robin cursor for `.` idle-worker cycling.
+#[derive(Resource, Default, Debug)]
+pub struct IdleWorkerCycle(pub usize);

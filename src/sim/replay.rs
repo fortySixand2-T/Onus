@@ -289,6 +289,15 @@ pub enum LoggedOrder {
         units: Vec<u64>,
         dest: (f32, f32),
     },
+    /// G1. Focus-fire an explicit enemy entity.
+    AttackTarget {
+        units: Vec<u64>,
+        target: u64,
+    },
+    /// G1. Halt immediately and drop active movement/focus/gather orders.
+    Stop {
+        units: Vec<u64>,
+    },
     Gather {
         units: Vec<u64>,
         node: u64,
@@ -345,6 +354,13 @@ impl LoggedOrder {
                 units: ids(units, &mut id_of),
                 dest: xy(*dest),
             },
+            Order::AttackTarget { units, target } => LoggedOrder::AttackTarget {
+                units: ids(units, &mut id_of),
+                target: id_of(*target).0,
+            },
+            Order::Stop { units } => LoggedOrder::Stop {
+                units: ids(units, &mut id_of),
+            },
             Order::Gather {
                 units,
                 node,
@@ -382,9 +398,16 @@ impl LoggedOrder {
     /// Every [`SimId`] this order names.
     pub fn sim_ids(&self) -> Vec<SimId> {
         match self {
-            LoggedOrder::MoveTo { units, .. } | LoggedOrder::AttackMove { units, .. } => {
+            LoggedOrder::MoveTo { units, .. }
+            | LoggedOrder::AttackMove { units, .. }
+            | LoggedOrder::Stop { units } => {
                 units.iter().map(|i| SimId(*i)).collect()
             }
+            LoggedOrder::AttackTarget { units, target } => units
+                .iter()
+                .chain(std::iter::once(target))
+                .map(|i| SimId(*i))
+                .collect(),
             LoggedOrder::Gather { units, node, .. } => units
                 .iter()
                 .chain(std::iter::once(node))
@@ -419,6 +442,11 @@ impl LoggedOrder {
                 units: ents(units)?,
                 dest: vec2(*dest),
             },
+            LoggedOrder::AttackTarget { units, target } => Order::AttackTarget {
+                units: ents(units)?,
+                target: ent(*target)?,
+            },
+            LoggedOrder::Stop { units } => Order::Stop { units: ents(units)? },
             LoggedOrder::Gather {
                 units,
                 node,
@@ -455,6 +483,8 @@ impl LoggedOrder {
         match self {
             LoggedOrder::MoveTo { .. }
             | LoggedOrder::AttackMove { .. }
+            | LoggedOrder::AttackTarget { .. }
+            | LoggedOrder::Stop { .. }
             | LoggedOrder::Gather { .. }
             | LoggedOrder::Retreat { .. } => vec![],
             LoggedOrder::Place { building, .. } => vec![("building", building.as_str())],
@@ -471,7 +501,7 @@ impl LoggedOrder {
             }
             LoggedOrder::Gather { node_pos, .. } => vec![node_pos.0, node_pos.1],
             LoggedOrder::Place { pos, .. } => vec![pos.0, pos.1],
-            LoggedOrder::Train { .. } | LoggedOrder::Retreat { .. } => vec![],
+            LoggedOrder::Train { .. } | LoggedOrder::Retreat { .. } | LoggedOrder::Stop { .. } | LoggedOrder::AttackTarget { .. } => vec![],
         }
     }
 }
@@ -1484,6 +1514,8 @@ mod tag {
     pub const LEY_WELL: u64 = 27;
     /// C4: a veteran General's rank (only on a ranked General).
     pub const AURA_RANK: u64 = 28;
+    /// G1: explicit focus-fire target (only present while active).
+    pub const FOCUS_TARGET: u64 = 29;
 }
 
 /// A 64-bit digest of one command the sim is holding. Everything about it that
@@ -1580,6 +1612,15 @@ fn command_digest(cmd: &crate::sim::Command, mut id_of: impl FnMut(Entity) -> Si
         Order::Retreat { faction } => {
             mix(6);
             mix(faction_bits(*faction));
+        }
+        Order::AttackTarget { units, target } => {
+            mix(7);
+            ids(&mut mix, units, &mut id_of);
+            mix(id_of(*target).0);
+        }
+        Order::Stop { units } => {
+            mix(8);
+            ids(&mut mix, units, &mut id_of);
         }
         // Unreachable: the queue peels `Order::By` at the boundary. Hashed as a
         // distinct value rather than skipped, so it could never be a silent
@@ -1697,6 +1738,16 @@ pub fn state_hash(world: &mut World) -> u64 {
     collect!(&AttackMoveDest, |e, c| {
         [row(e, tag::ATTACK_MOVE_DEST, c.0.x.to_bits() as u64, c.0.y.to_bits() as u64)]
     });
+    {
+        let mut q = world.query::<(&SimId, &crate::sim::FocusTarget)>();
+        let focuses: Vec<(SimId, Entity)> = q.iter(world).map(|(id, t)| (*id, t.0)).collect();
+        let of = sim_id_lookup(world);
+        rows.extend(
+            focuses
+                .into_iter()
+                .map(|(id, target)| row(id, tag::FOCUS_TARGET, of(target).0, 0)),
+        );
+    }
     collect!(&Building, |e, c| {
         [row(e, tag::BUILDING, c.def as u64, 0)]
     });

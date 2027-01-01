@@ -8375,3 +8375,78 @@ the end of a battle feels right.
 - **Disk hygiene note:** during baking `/System/Volumes/Data` dropped to `727 MiB` free because
   `target/debug/` had grown to `20 GiB`; removed stale `incremental/`, `examples/`, and old test
   executables (preserving Bevy `.rlib` caches) to restore `4.9 GiB` free.
+
+## F-103 — G1 RTS controls, camera, showcase ergonomics & G2 combat readability core
+
+**1. Additive sim orders (`src/sim/{mod,combat,battle,replay}.rs`).**
+- Added `FocusTarget(pub Entity)`, `Order::AttackTarget { units, target }`, and `Order::Stop { units }`
+  with enemy-only validation in `apply_commands`, cleared on `MoveTo`, `AttackMove`, `Gather`, `Stop`,
+  and `battle::withdraw`.
+- `combat::combat` builds a deterministic `BTreeMap<Entity, usize>` row lookup, prioritizes an active
+  enemy `FocusTarget` even beyond `engage_range`, and enforces `F-008` stale-component hygiene:
+  unarmed units (e.g., Workers in a mixed selection) drop `FocusTarget` immediately, and surviving
+  attackers clear `FocusTarget` on the exact killing tick immediately after the death pass so no
+  dangling reference reaches `state_hash` or UI target lines.
+- Logged via `LoggedOrder::AttackTarget` and `LoggedOrder::Stop` (no `LOG_FORMAT_VERSION` bump),
+  `command_digest` tags `7`/`8`, and `tag::FOCUS_TARGET = 29` (absent when unused → zero golden drift).
+- Pinned by `focus_target_overrides_nearest_enemy_and_clears_on_kill` (including kill-tick and unarmed
+  worker checks), `stop_order_halts_movement_and_clears_focus_and_gather`, and
+  `attack_target_and_stop_round_trip_through_replay_log`.
+
+**2. RTS camera & showcase ergonomics (`src/camera.rs`, `src/campaign_view.rs`, `src/campaign_client.rs`, `src/showcase.rs`, `src/lib.rs`).**
+- Added `BattleCamera` / `BattleCameraSet` / `pan_and_zoom_camera`: Arrow pan scaled by zoom,
+  middle-mouse drag, `MessageReader<MouseWheel>` (handling both `Line` and macOS `Pixel` deltas),
+  `+`/`-` zoom, `Home` recenter on player General/HQ, clamped battlefield bounds, and `user_moved`
+  flag. Registered in both skirmish (`src/lib.rs`, gated on `client::match_started`) and campaign
+  (`BattleView`).
+- `campaign_view::frame_camera` now snaps only on `Screen` transitions (`prev_screen: Local<Option<Screen>>`)
+  instead of fighting manual pan/zoom every frame; `campaign_client::clear_field` clears active VFX via
+  `battle_fx::clear(world)`.
+- `src/showcase.rs`: added `FollowWarden`, `ShowcaseSpeed` (`[30, 60, 120]` Hz), `Z` follow/overview
+  toggle (yields once `cam.user_moved`), `Space` pause/resume (`TickGate`), `[`/`]` sim speed, and
+  `R` instant restart resetting `MatchState`, `CommandQueue`, `SimIds`, `Casualties`, `Produced`,
+  sprites, and FX. Pinned by `camera_pans_with_arrows_clamps_bounds_and_zooms_smoothly` and
+  `showcase_restart_resets_battle_cleanly`.
+
+**3. RTS input, selection & build ghost (`src/input.rs`, `src/client.rs`, `src/ui.rs`, `src/unit_sprites.rs`).**
+- Exposed `UnitArt::sprite_size(&self, unit: usize) -> Option<f32>` so click hitboxes and selection
+  rects scale with sprites and buildings.
+- Factored `src/input.rs` query/return tuples into local type aliases (`PickedSelectable`,
+  `SelectedUnitItem`, `SelectedUnitFilter`, `SelectedFriendlyFilter`) to stay warning-free under
+  `clippy::type_complexity`, keeping new resources `Option<Res<...>>` / `Option<ResMut<...>>` and
+  treating `Option<&Faction> = None` as friendly for M1/M4a compatibility.
+- Shipped: faction-filtered box-drag & `UnitDefIdx`-aware double-click, enemy inspect-only single
+  click (crimson box in `src/ui.rs`), `A` + left-click `Order::AttackMove` (or `AttackTarget` on
+  enemy), right-click enemy focus-fire (`Order::AttackTarget`), `S` Stop (`Order::Stop`),
+  click-to-place building ghost preview (`Esc`/right-click cancel), `TRAIN_ALT_KEYS` (`Q`/`W`/`E`),
+  `Ctrl+1..9` / `1..9` control groups (double-tap centers camera; yields `Digit1..3` while a friendly
+  building is selected), `.` idle worker cycle, and order-feedback decals.
+- Pinned by 5 new `input::tests` (`box_drag_and_double_click_ignore_enemy_units`,
+  `attack_move_mode_left_click_emits_attack_move_and_clears_mode`,
+  `right_click_enemy_issues_attack_target_order`,
+  `build_ghost_places_on_left_click_and_cancels_on_escape`,
+  `control_groups_save_and_recall_alive_units`).
+
+**4. G2 combat readability core (`src/battle_fx.rs`).**
+- Zero-ECS-entity `Gizmos` VFX architecture driven strictly from resources (`OrderFeedback`,
+  `CombatFxState`) — zero entity churn and zero risk to `F-100 S6` `SimId` determinism.
+- Renders craft-matched attack VFX on `AttackCooldown` rise (`Beam`, `Bolt`, `Slash`, `Slam`),
+  `NemesisCrit` starburst + rising geometric `2X` glyph on 2× nemesis hits, `HitSpark` on HP drop,
+  `DeathBurst` on death, expanding order confirmation decals (`Move`, `AttackMove`, `AttackTarget`,
+  `Gather`, `Place`), floating HP bars (Generals, buildings, selected, and damaged units; segmented
+  ticks for `max >= 160`; gold pip when `AuraField::get(e) != StatBonus::NONE`), diegetic General aura
+  radius rings, selected-unit order lines, and `AttackMove`/build-ghost cursor indicators.
+- Pinned by `battle_fx::tests::combat_fx_detects_nemesis_counter_and_clears_cleanly`.
+
+**Verification (branch `gameplay1-controls-fx`, zero golden drift).**
+- `cargo test --offline --lib`: **90/90 passed**.
+- Integration Batch 1 (`m1_selection`, `m4a_economy`, `c2_client` 7/7, `c3_client` 6/6,
+  `c6_live` 39/39, `p3_match_result_panel` 11/11, `m5_replay` 66/66): exit code 0, all passed.
+- Integration Batch 2 golden gate (`b1_matchup` 9/9, `c1_golden` 3/3, `c4_autoresolve` 4/4,
+  `c5_golden` 4/4, `critic_b2_ac4` 16/16, `critic_p2` 22/22): **58/58 passed**, zero drift.
+- Post-hardening spot-check (`critic_b2_ac4` 16/16, `m5_replay` 66/66): **82/82 passed**.
+- `cargo clippy --offline --all-targets -- -D warnings`: **0 warnings**.
+- `cargo build --offline --bin onus`: succeeded.
+- Reproduce live:
+  `BEVY_ASSET_ROOT=/Users/sirius/Projects/Games/Onus /Users/sirius/Projects/Games/Onus/target/debug/onus showcase`
+  (or omit `showcase` for skirmish).

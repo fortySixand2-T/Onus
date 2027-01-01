@@ -405,6 +405,8 @@ struct Row {
     has_move_target: bool,
     /// Under an attack-move: the destination it marches back to (B4, F-048).
     attack_move: Option<Vec2>,
+    /// Explicit focus-fire target commanded by `Order::AttackTarget` (G1).
+    focus_target: Option<Entity>,
     /// An **armed** unit, as attack-move's target priority reads it: a unit
     /// whose definition has `offense > 0`. Buildings and workers are not.
     armed_target: bool,
@@ -443,6 +445,7 @@ pub fn combat(
         Option<&MoveTarget>,
         Option<&GatherTarget>,
         Option<&AttackMoveDest>,
+        Option<&crate::sim::FocusTarget>,
     )>,
     mut commands: Commands,
 ) {
@@ -453,7 +456,7 @@ pub fn combat(
     let mut rows: Vec<Row> = units
         .iter()
         .filter_map(
-            |(entity, id, batch, pos, def, building, faction, health, cd, engaging, mt, gather, am)| {
+            |(entity, id, batch, pos, def, building, faction, health, cd, engaging, mt, gather, am, ft)| {
                 // A unit if it has a definition, else a building if it is one;
                 // anything that is neither takes no part in combat at all.
                 let (kind, full) = match (def, building) {
@@ -479,6 +482,7 @@ pub fn combat(
                     engaging: engaging.is_some(),
                     has_move_target: mt.is_some(),
                     attack_move: am.map(|d| d.0),
+                    focus_target: ft.map(|t| t.0),
                     armed_target: match kind {
                         RowKind::Unit(u) => defs.unit(*faction, u).is_some_and(|d| d.offense > 0),
                         RowKind::Building(_) => false,
@@ -492,6 +496,11 @@ pub fn combat(
     if rows.is_empty() {
         return;
     }
+    let index_by_entity: std::collections::BTreeMap<Entity, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.entity, i))
+        .collect();
 
     // ---- M2: nearest enemy, from the same snapshot --------------------------
     let layout: Vec<Unit> = rows
@@ -550,8 +559,27 @@ pub fn combat(
         // building) only when no armed unit is in reach. Both answers come from
         // the same snapshot grid with the same tie-break (smallest row index,
         // i.e. ascending entity bits), so no new order enters the outcome.
+        let focused = if armed {
+            row.focus_target.and_then(|ft| {
+                let hit = index_by_entity
+                    .get(&ft)
+                    .copied()
+                    .filter(|&j| rows[j].faction != row.faction);
+                if hit.is_none() {
+                    commands.entity(row.entity).remove::<crate::sim::FocusTarget>();
+                }
+                hit
+            })
+        } else {
+            if row.focus_target.is_some() {
+                commands.entity(row.entity).remove::<crate::sim::FocusTarget>();
+            }
+            None
+        };
         let engaged = if !armed {
             None
+        } else if focused.is_some() {
+            focused
         } else if row.attack_move.is_some() {
             grid.nearest_enemy_within(&layout, i, reach, |j| rows[j].armed_target)
                 .or_else(|| {
@@ -619,7 +647,11 @@ pub fn combat(
                 };
                 cooldown = attack_ticks_with(def.mvp_attack_ticks, atk);
             }
-        } else if row.engaging || !row.has_move_target || row.attack_move.is_some() {
+        } else if row.engaging
+            || !row.has_move_target
+            || row.attack_move.is_some()
+            || row.focus_target.is_some()
+        {
             // Out of reach but worth chasing — and the commander has not said
             // otherwise. M3 picks the step so walls are walked around.
             let waypoint = approach_waypoint(tiles.as_deref(), row.pos, rows[j].pos);
@@ -648,7 +680,7 @@ pub fn combat(
             continue;
         }
         if row.has_health {
-            if let Ok((.., Some(mut h), _, _, _, _, _)) = units.get_mut(row.entity) {
+            if let Ok((.., Some(mut h), _, _, _, _, _, _)) = units.get_mut(row.entity) {
                 h.current = current;
             }
         } else {
@@ -674,6 +706,13 @@ pub fn combat(
             _ => {
                 commands.entity(row.entity).remove::<Target>();
             }
+        }
+        if row
+            .focus_target
+            .and_then(|ft| index_by_entity.get(&ft).copied())
+            .is_some_and(|j| died[j])
+        {
+            commands.entity(row.entity).remove::<crate::sim::FocusTarget>();
         }
     }
 }
@@ -816,5 +855,181 @@ mod tests {
         let max = c.units[bulwark].defense * c.combat.hp_per_defense;
         assert!(max > 0);
         assert_eq!((h.current, h.max), (max, max)); // defense * hp_per_defense
+    }
+
+    #[test]
+    fn focus_target_overrides_nearest_enemy_and_clears_on_kill() {
+        use bevy::app::{App, Update};
+        use bevy::time::{Fixed, Time};
+        use bevy::MinimalPlugins;
+        use crate::sim::economy::UnitDefIdx;
+        use crate::sim::replay::identify;
+        use crate::sim::{apply_commands, CommandQueue, Order, Position};
+
+        let c = content();
+        let sentinel = c.unit_index("sentinel").unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(c.clone())
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::sim::RateReport>()
+            .init_resource::<crate::sim::Stockpiles>()
+            .init_resource::<Casualties>()
+            .add_systems(Update, (identify, apply_commands, combat, crate::sim::movement).chain());
+
+        let attacker = app
+            .world_mut()
+            .spawn((
+                Position(Vec2::ZERO),
+                UnitDefIdx(sentinel),
+                Faction::A,
+                Health::from_def(&c, sentinel),
+            ))
+            .id();
+        let close_enemy = app
+            .world_mut()
+            .spawn((
+                Position(Vec2::new(30.0, 0.0)),
+                UnitDefIdx(sentinel),
+                Faction::B,
+                Health::from_def(&c, sentinel),
+            ))
+            .id();
+        let far_enemy = app
+            .world_mut()
+            .spawn((
+                Position(Vec2::new(50.0, 0.0)),
+                UnitDefIdx(sentinel),
+                Faction::B,
+                Health { current: 1, max: 100 },
+            ))
+            .id();
+
+        identify(app.world_mut());
+        app.world_mut().resource_mut::<CommandQueue>().0.push_back(
+            Order::AttackTarget {
+                units: vec![attacker],
+                target: far_enemy,
+            }
+            .issued_by(Faction::A),
+        );
+        app.update();
+
+        assert!(app.world().get_entity(far_enemy).is_err(), "focus target should be killed");
+        assert!(
+            app.world().get::<crate::sim::FocusTarget>(attacker).is_none(),
+            "FocusTarget must clear on the killing tick"
+        );
+        assert_eq!(
+            app.world().get::<Health>(close_enemy).unwrap().current,
+            app.world().get::<Health>(close_enemy).unwrap().max,
+            "closer enemy must remain untouched while focusing far enemy"
+        );
+
+        let worker_idx = c.unit_index("worker").unwrap();
+        let worker = app
+            .world_mut()
+            .spawn((
+                Position(Vec2::new(-20.0, 0.0)),
+                UnitDefIdx(worker_idx),
+                Faction::A,
+                Health::from_def(&c, worker_idx),
+            ))
+            .id();
+        identify(app.world_mut());
+        app.world_mut().resource_mut::<CommandQueue>().0.push_back(
+            Order::AttackTarget {
+                units: vec![worker],
+                target: close_enemy,
+            }
+            .issued_by(Faction::A),
+        );
+        app.update();
+        assert!(
+            app.world().get::<crate::sim::FocusTarget>(worker).is_none(),
+            "unarmed worker must not retain FocusTarget after a combat tick"
+        );
+    }
+
+    #[test]
+    fn stop_order_halts_movement_and_clears_focus_and_gather() {
+        use bevy::app::{App, Update};
+        use bevy::MinimalPlugins;
+        use crate::sim::economy::{release_gather_job, GatherPhase};
+        use crate::sim::{apply_commands, CommandQueue, FocusTarget, GatherTarget, MoveTarget, Order, Position};
+
+        let c = content();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(c)
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::sim::Stockpiles>()
+            .add_systems(Update, (crate::sim::replay::identify, apply_commands).chain());
+
+        let node = app
+            .world_mut()
+            .spawn((Position(Vec2::new(100.0, 0.0)), crate::sim::ResourceNode { amount: 50 }))
+            .id();
+        let enemy = app
+            .world_mut()
+            .spawn((Position(Vec2::new(200.0, 0.0)), Faction::B))
+            .id();
+        let unit = app
+            .world_mut()
+            .spawn((
+                Position(Vec2::ZERO),
+                Faction::A,
+                MoveTarget(Vec2::new(50.0, 0.0)),
+                FocusTarget(enemy),
+                GatherTarget(node),
+                GatherPhase::ToNode,
+            ))
+            .id();
+
+        app.update();
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .0
+            .push_back(Order::Stop { units: vec![unit] }.issued_by(Faction::A));
+        app.update();
+
+        assert!(app.world().get::<MoveTarget>(unit).is_none());
+        assert!(app.world().get::<FocusTarget>(unit).is_none());
+        assert!(app.world().get::<GatherTarget>(unit).is_none());
+        assert!(app.world().get::<GatherPhase>(unit).is_none());
+        let _ = release_gather_job;
+    }
+
+    #[test]
+    fn attack_target_and_stop_round_trip_through_replay_log() {
+        use crate::sim::replay::{LoggedOrder, SimIds};
+        use crate::sim::{Order, Position};
+
+        let c = content();
+        let mut world = World::new();
+        let a = world.spawn(Position(Vec2::ZERO)).id();
+        let b = world.spawn(Position(Vec2::new(10.0, 0.0))).id();
+        crate::sim::replay::identify(&mut world);
+        let ids = world.resource::<SimIds>();
+        let id_of = |e| ids.id_of(e).unwrap();
+
+        for orig in [
+            Order::AttackTarget { units: vec![a], target: b },
+            Order::Stop { units: vec![a] },
+        ] {
+            let logged = LoggedOrder::of(&orig, &c, id_of).expect("logged");
+            let text = ron::to_string(&logged).expect("serialize");
+            let decoded: LoggedOrder = ron::from_str(&text).expect("deserialize");
+            assert_eq!(logged, decoded);
+            let restored = decoded.to_order(ids, &c).expect("restore");
+            match (orig, restored) {
+                (Order::AttackTarget { units: u1, target: t1 }, Order::AttackTarget { units: u2, target: t2 }) => {
+                    assert_eq!((u1, t1), (u2, t2));
+                }
+                (Order::Stop { units: u1 }, Order::Stop { units: u2 }) => assert_eq!(u1, u2),
+                other => panic!("round-trip mismatch: {other:?}"),
+            }
+        }
     }
 }

@@ -43,20 +43,43 @@ pub fn attach_visuals(
     }
 }
 
-/// Outline selected entities, and draw the box-drag rectangle while dragging.
+/// Outline selected entities (white for friendly, crimson for inspected enemy),
+/// and draw the box-drag rectangle while dragging.
+#[allow(clippy::type_complexity)]
 pub fn draw_selection(
     mut gizmos: Gizmos,
-    selected: Query<(&Position, Option<&UnitKind>), With<Selected>>,
+    art: Option<Res<crate::unit_sprites::UnitArt>>,
+    selected: Query<
+        (&Position, Option<&UnitKind>, Option<&UnitDefIdx>, Option<&Faction>, Has<Building>),
+        With<Selected>,
+    >,
     drag: Res<DragState>,
     cursor: Res<CursorWorld>,
     mouse: Res<ButtonInput<MouseButton>>,
 ) {
-    for (pos, kind) in &selected {
-        let size = kind.map(|k| unit_size(*k)).unwrap_or(RESOURCE_SIZE) + 6.0;
+    for (pos, kind, def, faction, is_bldg) in &selected {
+        let size = if is_bldg {
+            BUILDING_SIZE + 8.0
+        } else if let Some(k) = kind {
+            let base = unit_size(*k);
+            let scaled = art
+                .as_deref()
+                .zip(def)
+                .and_then(|(a, d)| a.sprite_size(d.0))
+                .map_or(base, |sz| (sz * 0.68).max(base));
+            scaled + 6.0
+        } else {
+            RESOURCE_SIZE + 6.0
+        };
+        let color = if faction.is_some_and(|f| *f != PLAYER_FACTION) {
+            Color::srgb(0.95, 0.25, 0.22)
+        } else {
+            SELECT_COLOR
+        };
         gizmos.rect_2d(
             Isometry2d::from_translation(pos.0),
             Vec2::splat(size),
-            SELECT_COLOR,
+            color,
         );
     }
 
@@ -175,7 +198,7 @@ pub fn update_options_panel(
     .map(|(k, n)| format!("{n} {}", k.label()))
     .collect();
     text.0 = format!(
-        "{}  selected  —  right-click: move / gather resource",
+        "{}  selected  —  right-click: move/focus/gather   [A] attack-move   [S] stop   [Ctrl+1..9] group",
         parts.join(", ")
     );
 }

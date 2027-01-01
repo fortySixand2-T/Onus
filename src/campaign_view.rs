@@ -73,8 +73,13 @@ pub fn add_battle_view(app: &mut App) {
     app.init_resource::<CursorWorld>()
         .init_resource::<DragState>()
         .init_resource::<ClickTracker>()
+        .init_resource::<crate::client::CommandMode>()
+        .init_resource::<crate::client::ControlGroups>()
+        .init_resource::<crate::client::IdleWorkerCycle>()
         .configure_sets(Update, GroundLayer.in_set(BattleView))
         .configure_sets(Update, UnitSprites.in_set(BattleView))
+        .configure_sets(Update, crate::camera::BattleCameraSet.in_set(BattleView))
+        .configure_sets(Update, crate::battle_fx::BattleFx.in_set(BattleView))
         .add_systems(
             Update,
             (
@@ -86,6 +91,9 @@ pub fn add_battle_view(app: &mut App) {
                 input::emit_build_commands
                     .after(input::update_cursor)
                     .run_if(crate::sim::victory::match_running),
+                input::control_groups_and_idle
+                    .after(input::selection)
+                    .run_if(crate::sim::victory::match_running),
                 ui::attach_visuals,
                 ui::sync_transform,
                 ui::draw_selection,
@@ -96,17 +104,29 @@ pub fn add_battle_view(app: &mut App) {
         );
     add_ground(app);
     add_unit_sprites(app);
+    crate::camera::add_battle_camera(app);
+    crate::battle_fx::add_battle_fx(app);
 }
 
-/// The map at its own scale; a battle drawn back to show both bases.
-fn frame_camera(screen: Res<State<Screen>>, mut cameras: Query<&mut Projection, With<Camera2d>>) {
-    let want = if *screen.get() == Screen::Battle { BATTLE_SCALE } else { 1.0 };
-    for mut p in &mut cameras {
+/// Set the initial zoom when entering or leaving a battle, then leave the
+/// camera free for manual pan and zoom during `Screen::Battle`.
+fn frame_camera(
+    screen: Res<State<Screen>>,
+    mut prev_screen: Local<Option<Screen>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
+) {
+    let now = screen.get().clone();
+    if prev_screen.as_ref() == Some(&now) {
+        return;
+    }
+    let want = if now == Screen::Battle { BATTLE_SCALE } else { 1.0 };
+    *prev_screen = Some(now);
+    for (mut tf, mut p) in &mut cameras {
         if let Projection::Orthographic(o) = p.as_mut() {
-            if o.scale != want {
-                o.scale = want;
-            }
+            o.scale = want;
         }
+        tf.translation.x = 0.0;
+        tf.translation.y = 0.0;
     }
 }
 

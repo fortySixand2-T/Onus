@@ -236,6 +236,10 @@ impl UnitArt {
         self.sets.get(&unit).is_some_and(|s| s.def.team)
     }
 
+    pub fn sprite_size(&self, unit: usize) -> Option<f32> {
+        self.sets.get(&unit).map(|s| s.def.size)
+    }
+
     /// The image and the cell of it that `layer` shows.
     fn cell(&self, unit: usize, layer: usize, clip: Clip, frame: usize, facing: usize) -> (Handle<Image>, Rect) {
         let set = &self.sets[&unit];

@@ -1035,7 +1035,7 @@ pub fn withdraw(
         } else {
             let mut ent = commands.entity(e);
             ent.insert(MoveTarget(edge.exit_for(pos.0)))
-                .remove::<(Engaging, AttackMoveDest)>();
+                .remove::<(Engaging, AttackMoveDest, crate::sim::FocusTarget)>();
             economy::release_gather_job(&mut ent);
         }
     }

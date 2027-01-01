@@ -430,6 +430,7 @@ fn clear_field(world: &mut World) {
         world.despawn(e);
     }
     crate::unit_sprites::clear(world);
+    crate::battle_fx::clear(world);
     world.remove_resource::<BattleState>();
     world.remove_resource::<AuraField>();
     world.remove_resource::<crate::sim::ai::BattleAiJournal>();
