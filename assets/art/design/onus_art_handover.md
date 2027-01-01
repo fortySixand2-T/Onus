@@ -24,8 +24,8 @@ lighting and turning units, without rebuilding the game around a 3D camera.
 
 The models stay valid if the game ever goes fully 3D, so none of this work is thrown away.
 
-**What exists:** all 6 Generals (`384 px`, 72 sheets), plus **`bulwark` and `ripper`** (`256 px`, 16 sheets with `_team` nation-accent layers), animated and wired in `unit_sprites.ron` (F-100 S9–S10, F-102), plus seamless Ashland ground (`F-101`) and concept images for the remaining 4 ordinary units.
-**What's missing:** `sentinel`, `ravager`, `arclight`, and `worker` models, buildings, resources, effects, icons, sound.
+**What exists:** all 6 Generals (`384 px`, 72 sheets) and **all 6 ordinary units** (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker`, `256 px`, 48 sheets with `_team` nation-accent layers), animated and wired in `unit_sprites.ron` (`120` sheets total; F-100 S9–S10, F-102, F-104), plus seamless Ashland ground (`F-101`).
+**What's missing:** buildings, resources, baked effect sheets (Gizmos stand-in shipped in `src/battle_fx.rs`), icons, sound.
 
 ---
 
@@ -365,7 +365,7 @@ battle zoom). Decisions are in `FINDINGS.md`, F-100.
 |---|---|---|---|
 | **1. Prove it** | Ley-Warden: `idle`, `move`, `attack`, `death` | bake script; sprite player with 8 directions | it glides, turns and attacks in a real match |
 | **2. Ground it** | ~~Ashland tile~~ *(done, 2026-12-31, F-101)* | ~~ground, oval shadows, side-colour rings, draw order~~ *(done)* | things look like they stand on something |
-| **3. Army** | ~~Ripper and Bulwark~~ *(done, 2026-12-31, F-102)*, then Sentinel, Ravager, Arclight, Worker | ~~numbering fix, team tint~~ *(done, F-102)*, wrecks *(done)*, Worker states | you can name every unit at normal zoom |
+| **3. Army** | ~~Ripper, Bulwark, Sentinel, Ravager, Arclight, Worker~~ *(done, 2027-01-01, F-102/F-104)* | ~~numbering fix, team tint~~ *(done, F-102)*, wrecks *(done)*, ~~Worker gather clip~~ *(done, F-104)* | you can name every unit at normal zoom |
 | **4. Base** | HQ, Foundry, Gene-Vats, Spire, Alloy, ley-well | damage and work states | no coloured squares remain |
 | **5. Impact** | effects, `fx_nemesis` first | trigger effects | you can see who is countering whom |
 | **6. Commanders** | ~~other five Generals~~ *(done, 2026-12-31, F-100 S10)* | rank layers *(done)*, aura rings | all six nations playable with art |

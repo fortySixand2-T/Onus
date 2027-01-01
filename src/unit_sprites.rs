@@ -20,10 +20,10 @@ use serde::Deserialize;
 
 use crate::client::team_accent_color;
 use crate::sim::battle::{AuraRank, BattleState};
-use crate::sim::economy::UnitDefIdx;
+use crate::sim::economy::{GatherPhase, UnitDefIdx};
 use crate::sim::nation::NationRules;
 use crate::sim::replay::SimId;
-use crate::sim::{AttackCooldown, Content, Faction, MatchState, Position, Target};
+use crate::sim::{AttackCooldown, Content, Faction, GatherTarget, MatchState, Position, Target};
 
 /// Frames in a clip, and directions in a sheet.
 pub const FRAMES: usize = 8;
@@ -350,8 +350,11 @@ fn turn(now: usize, dir: Vec2) -> usize {
 pub struct Sight {
     pub pos: Vec2,
     pub cooldown: u32,
-    /// Where the enemy it is engaging stands.
+    /// Where the enemy it is engaging (or deposit it is harvesting) stands.
     pub target: Option<Vec2>,
+    /// True while a Worker is actively harvesting a resource node (client-only
+    /// presentation read; loops `Clip::Attack` for the drilling animation).
+    pub gathering: bool,
 }
 
 /// What a unit is showing.
@@ -369,6 +372,7 @@ pub struct UnitAnim {
     pos: Vec2,
     cooldown: u32,
     still: u32,
+    gathering: bool,
 }
 
 impl UnitAnim {
@@ -383,12 +387,17 @@ impl UnitAnim {
             pos: seen.pos,
             cooldown: seen.cooldown,
             still: STILL_TICKS,
+            gathering: false,
         }
     }
 
     pub fn frame(&self) -> usize {
         let f = self.at as usize;
-        if self.clip.loops() { f % FRAMES } else { f.min(FRAMES - 1) }
+        if self.clip.loops() || (self.clip == Clip::Attack && self.gathering) {
+            f % FRAMES
+        } else {
+            f.min(FRAMES - 1)
+        }
     }
 
     fn show(&mut self, clip: Clip) {
@@ -418,6 +427,11 @@ impl UnitAnim {
             self.at = HIT_FRAME as f32;
         } else if travelling {
             self.show(Clip::Move);
+        } else if now.gathering {
+            self.show(Clip::Attack);
+            if self.at >= FRAMES as f32 {
+                self.at %= FRAMES as f32;
+            }
         } else if recovering {
             // Let the blow play out.
         } else if now.target.is_some() && (1..=windup_ticks).contains(&now.cooldown) {
@@ -428,15 +442,16 @@ impl UnitAnim {
         }
         self.pos = now.pos;
         self.cooldown = now.cooldown;
+        self.gathering = now.gathering;
     }
 
-    /// Run the clip on by `secs`. A wind-up is led by the cooldown instead.
+    /// Run the clip on by `secs`. A combat wind-up is led by the cooldown instead.
     fn advance(&mut self, secs: f32, rates: &Rates) {
-        if self.clip == Clip::Attack && self.at < HIT_FRAME as f32 {
+        if self.clip == Clip::Attack && !self.gathering && self.at < HIT_FRAME as f32 {
             return;
         }
         self.at += secs * self.clip.rate(rates);
-        if self.clip.loops() {
+        if self.clip.loops() || (self.clip == Clip::Attack && self.gathering) {
             self.at %= FRAMES as f32;
         }
     }
@@ -590,6 +605,7 @@ fn dress_units(
             pos: pos.0,
             cooldown: cooldown.map_or(0, |c| c.0),
             target: None,
+            gathering: false,
         };
         // The sides start left and right of the middle, facing it.
         let facing = facing_of(Vec2::new(-pos.0.x, 0.0)).unwrap_or(0);
@@ -655,6 +671,8 @@ fn animate_units(
             Option<&Faction>,
             Option<&AttackCooldown>,
             Option<&Target>,
+            Option<&GatherPhase>,
+            Option<&GatherTarget>,
             &mut Sprite,
             &mut Transform,
             Option<&Children>,
@@ -670,16 +688,40 @@ fn animate_units(
     field.tick = Some(sim.tick());
     field.paused = if ticked { 0.0 } else { field.paused + secs };
     let paused = field.paused > PAUSE_SECS;
-    for (mut a, pos, faction, cooldown, target, mut sprite, mut transform, children) in &mut units {
+    for (
+        mut a,
+        pos,
+        faction,
+        cooldown,
+        target,
+        gather_phase,
+        gather_target,
+        mut sprite,
+        mut transform,
+        children,
+    ) in &mut units
+    {
         a.advance(secs, &art.rates);
         if ticked {
+            let gathering = matches!(gather_phase, Some(GatherPhase::Harvesting { .. }));
+            let look_at = target
+                .and_then(|t| places.get(t.0).ok())
+                .or_else(|| {
+                    if gathering {
+                        gather_target.and_then(|g| places.get(g.0).ok())
+                    } else {
+                        None
+                    }
+                })
+                .map(|p| p.0);
             let seen = Sight {
                 pos: pos.0,
                 cooldown: cooldown.map_or(0, |c| c.0),
-                target: target.and_then(|t| places.get(t.0).ok()).map(|p| p.0),
+                target: look_at,
+                gathering,
             };
             a.see(seen, art.windup_ticks);
-        } else if paused && (a.clip != Clip::Attack || a.at >= FRAMES as f32) {
+        } else if paused && (a.clip != Clip::Attack || a.gathering || a.at >= FRAMES as f32) {
             a.show(Clip::Idle);
         }
         if a.team_color.is_some() {

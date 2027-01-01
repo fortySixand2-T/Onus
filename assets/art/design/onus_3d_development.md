@@ -1,6 +1,6 @@
 # Onus: developing 3D units
 
-2026-12-31 · Companion to [the art handover](onus_art_handover.md)
+2026-12-31 · Companion to [the art handover](onus_art_handover.md) *(Step 3 updated 2027-01-01)*
 
 ## The approach: model in 3D, play in 2D
 
@@ -23,7 +23,7 @@ Real-time 3D is worth its cost only if you want a camera that rotates or tilts, 
 5. **Judge in the game** with `cargo run`: does it read at battle zoom? If not, go back to step 2,
    adjust and rebake. If so, start the next unit with the same camera, light and scale.
 
-All **six Generals** (`general_focus`, `general_logistics`, `general_synthesis`, `general_bulwark`, `general_frenzy`, `general_endurance`) plus **`bulwark` and `ripper`** (with neutral-grey `_team` nation-accent layers) have completed all steps: animated `.blend` files, **88 baked RGBA sheets** (`72` General `3072 × 3072` + `16` unit `2048 × 2048` at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` (`FINDINGS.md`, F-100 S9–S10, F-102). The remaining four ordinary units have concept images only.
+All **six Generals** (`general_focus`, `general_logistics`, `general_synthesis`, `general_bulwark`, `general_frenzy`, `general_endurance`) plus **all six ordinary units** (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker` — with neutral-grey `_team` nation-accent layers and looping Worker gather/drill clip) have completed all steps: animated `.blend` files, **120 baked RGBA sheets** (`72` General `3072 × 3072` + `48` unit `2048 × 2048` at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` (`FINDINGS.md`, F-100 S9–S10, F-102, F-104).
 
 ## Model it so it can move
 
@@ -159,7 +159,7 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 Judge the six Generals in battle before modelling anything else. Changing the angle, scale or frame rate now means rebaking 72 sheets, and every new unit adds more.
 
 1. ~~**Ground:**~~ **Done (2026-12-31, F-101):** seamless `512 × 512` Ashland tile (`assets/sprites/ground/ashland.png`), placeholder oval shadows, foreshortened `SIDE_COLORS` rings, and unified Y-sorting (`src/ground.rs`).
-2. **Army:** ~~Ripper and Bulwark~~ **done (2026-12-31, F-102)**; next: Sentinel, Ravager, Arclight and Worker (plus extra Worker clips for gathering and carrying).
+2. ~~**Army:**~~ **Done (2027-01-01, F-102, F-104):** all 6 ordinary units (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker`) animated, baked (`256 px`, `base` + `_team`), and wired with Worker gather/drill looping.
 3. **Base:** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well.
 4. **Effects:** start with the 2× counter hit, which nothing on screen shows today.
 5. ~~**The other five Generals.**~~ **Done (2026-12-31, F-100 S10):** all 6 Generals are animated, baked (`384 px`), and wired in `unit_sprites.ron`.

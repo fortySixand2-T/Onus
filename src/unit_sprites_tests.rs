@@ -28,18 +28,21 @@ fn file() -> SpritesFile {
 fn every_shipped_sheet_exists_at_its_declared_size() {
     let assets = dir().parent().unwrap().to_path_buf();
     let f = file();
-    assert_eq!(f.units.len(), 8, "six Generals plus bulwark and ripper");
+    let c = content();
+    assert_eq!(f.units.len(), 12, "six Generals plus all five combat units and Worker");
     let cell_by_unit: std::collections::BTreeMap<_, _> = f
         .units
         .iter()
         .map(|d| (d.unit.clone(), (d.cell_px, d.ranks, d.team)))
         .collect();
+    for u in c.units.iter().map(|u| &u.id).chain(c.generals.iter().map(|g| &g.id)) {
+        assert!(cell_by_unit.contains_key(u), "missing sprite entry for `{u}`");
+    }
     let (asked, paths) = std::sync::mpsc::channel();
     let load = move |p| {
         asked.send(p).unwrap();
         Handle::default()
     };
-    let c = content();
     let mut art = UnitArt::new(f, &c, Handle::default(), load, |_| true);
     assert_eq!(paths.try_iter().count(), 0, "nothing is loaded before a unit needs it");
     for (unit, (_, ranks, _)) in &cell_by_unit {
@@ -50,8 +53,8 @@ fn every_shipped_sheet_exists_at_its_declared_size() {
     let paths: Vec<String> = paths.try_iter().collect();
     assert_eq!(
         paths.len(),
-        6 * 4 * 3 + 2 * 4 * 2,
-        "six Generals (base + 2 ranks) plus bulwark and ripper (base + team)"
+        6 * 4 * 3 + 6 * 4 * 2,
+        "six Generals (base + 2 ranks) plus six ordinary units (base + team)"
     );
     for p in paths {
         let png = std::fs::read(assets.join(&p)).unwrap_or_else(|e| panic!("{p}: {e}"));
@@ -103,7 +106,7 @@ fn a_direction_along_an_edge_does_not_flicker() {
 }
 
 fn sight(x: f32, cooldown: u32, target: Option<Vec2>) -> Sight {
-    Sight { pos: Vec2::new(x, 0.0), cooldown, target }
+    Sight { pos: Vec2::new(x, 0.0), cooldown, target, gathering: false }
 }
 
 #[test]
@@ -225,8 +228,18 @@ fn wrecks(app: &mut App) -> usize {
 #[test]
 fn only_a_unit_with_sheets_loses_its_square() {
     let mut app = sprited();
-    headless::tick(&mut app, 3);
     let c = content();
+    let mut generals_only = file();
+    generals_only.units.retain(|d| d.unit.starts_with("general_"));
+    let mut images = Assets::<Image>::default();
+    app.insert_resource(UnitArt::new(
+        generals_only,
+        &c,
+        Handle::default(),
+        move |_| images.add(Image::default()),
+        move |_| true,
+    ));
+    headless::tick(&mut app, 3);
     let focus = c.general_index(FOCUS).unwrap();
     let synth = c.general_index("general_synthesis").unwrap();
     let w = warden(&mut app).unwrap();
@@ -413,19 +426,19 @@ fn only_the_sheets_on_the_field_are_in_memory() {
     // The sim stands still while the sheets load.
     let start = std::time::Instant::now();
     clock(&mut app, Duration::ZERO);
-    while figures(&mut app) < 2 {
+    while figures(&mut app) < 8 {
         assert!(start.elapsed() < Duration::from_secs(120), "the sheets never loaded");
         std::thread::sleep(Duration::from_millis(5));
         app.update();
     }
-    println!("both Generals drawn after {:?}", start.elapsed());
+    println!("all 8 units drawn after {:?}", start.elapsed());
     for _ in 0..200 {
         std::thread::sleep(Duration::from_millis(5));
         app.update();
     }
-    // The Ley-Warden at top rank: a figure and two layers. The other, plain:
-    // his figure. Four clips each, and the shadow.
-    assert_eq!(images(&app), 4 * 3 + 4 + 1);
+    // Ley-Warden (top rank: 3 layers) + synthesis General (1) + sentinel (base + team)
+    // + arclight (base + team), 4 clips each, plus the shadow.
+    assert_eq!(images(&app), 4 * 3 + 4 + 4 * 2 + 4 * 2 + 1);
 
     // A fallen General keeps his sheets while his wreck lies there.
     let w = warden(&mut app).unwrap();
@@ -434,7 +447,7 @@ fn only_the_sheets_on_the_field_are_in_memory() {
         clock(&mut app, Duration::from_millis(16));
     }
     assert_eq!(wrecks(&mut app), 1);
-    assert!(images(&app) > 4 * 3, "his wreck is still drawn");
+    assert_eq!(images(&app), 4 * 3 + 4 + 4 * 2 + 4 * 2 + 1, "his wreck is still drawn");
 
     // The field is cleared: only the shadow stays.
     let world = app.world_mut();
@@ -745,4 +758,46 @@ fn a_unit_with_team_layer_draws_its_nation_accent_and_frees_it_on_clear() {
     let art_res = app.world().resource::<UnitArt>();
     assert!(art_res.sets[&bulwark_idx].sheets.is_empty());
     assert!(art_res.sets[&bulwark_idx].team.is_none());
+}
+
+#[test]
+fn worker_drills_while_harvesting_and_faces_deposit() {
+    let mut app = sprited();
+    let c = content();
+    let worker_idx = c.unit_index("worker").unwrap();
+    let node = app
+        .world_mut()
+        .spawn((
+            Position(Vec2::new(100.0, 0.0)),
+            crate::sim::ResourceNode { amount: 500 },
+        ))
+        .id();
+    let worker = app
+        .world_mut()
+        .spawn((
+            Position(Vec2::new(60.0, 0.0)),
+            UnitDefIdx(worker_idx),
+            crate::sim::UnitKind::Worker,
+            Faction::A,
+            GatherTarget(node),
+            GatherPhase::Harvesting { ticks_left: 90 },
+        ))
+        .id();
+
+    let mut seen_frames = Vec::new();
+    for _ in 0..40 {
+        headless::step(&mut app);
+        if let Some(anim) = app.world().get::<UnitAnim>(worker) {
+            assert_eq!(anim.clip, Clip::Attack, "Worker loops attack/drill clip while harvesting");
+            assert_eq!(anim.facing, 2, "Worker faces east toward deposit");
+            seen_frames.push(anim.frame());
+        }
+    }
+    assert!(seen_frames.contains(&0), "starts at frame 0: {seen_frames:?}");
+    assert!(
+        seen_frames.iter().any(|&f| f >= HIT_FRAME),
+        "advances past HIT_FRAME instead of stalling in wind-up: {seen_frames:?}"
+    );
+    let wrapped = seen_frames.windows(2).any(|w| w[1] < w[0]);
+    assert!(wrapped, "gathering clip wraps smoothly across FRAMES: {seen_frames:?}");
 }

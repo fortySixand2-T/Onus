@@ -21,7 +21,11 @@
         (unit: "general_frenzy",    ranks: 2, cell_px: 384, size: 144.0, shadow: (60.0, 34.0)),
         (unit: "general_endurance", ranks: 2, cell_px: 384, size: 144.0, shadow: (51.0, 27.0)),
         (unit: "bulwark",           ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (46.0, 24.0)),
+        (unit: "sentinel",          ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (40.0, 22.0)),
         (unit: "ripper",            ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (36.0, 18.0)),
+        (unit: "ravager",           ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (48.0, 26.0)),
+        (unit: "arclight",          ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (38.0, 20.0)),
+        (unit: "worker",            ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (42.0, 22.0)),
     ],
     // Frames per second.
     rates: (idle: 6.0, travel: 12.0, attack: 15.0, death: 12.0),

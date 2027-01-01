@@ -8450,3 +8450,53 @@ the end of a battle feels right.
 - Reproduce live:
   `BEVY_ASSET_ROOT=/Users/sirius/Projects/Games/Onus /Users/sirius/Projects/Games/Onus/target/debug/onus showcase`
   (or omit `showcase` for skirmish).
+
+## F-104 — Step 3 Army art complete: `sentinel`, `ravager`, `arclight` & `worker` (`120` shipped sheets)
+
+**1. Remaining 4 ordinary units modeled, animated & baked (`256 × 256` @ `80 px/m`, zero cropping).**
+All four use `assets/art/blender/onus-units/build_<id>.py` → `assets/models/<id>.glb` +
+`<id>_anim.blend` with dedicated neutral-grey `#DEDEDE` `team_*` layers routed through
+`anim_kit.py::layer_of`:
+- **`sentinel`** (`4,924` tris, 6 parts): agile reverse-jointed bipedal war-frame, twin rotary
+  autocannons, broad `team_plates` across shoulders and cockpit crest, dual amber tracer bursts on
+  frame 4. `unit_sprites.ron`: `ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (40.0, 22.0)`.
+  - Bake margins (`base / _team`, all `2048 × 2048`): idle `46/59px`, move `47/57px`,
+    attack `14/57px`, death `31/62px`.
+- **`ravager`** (`5,078` tris, 7 parts): hunchbacked knuckle-walking bio-titan with glowing acid-lime
+  dorsal sacs, bone gauntlets, overhead slam shockwave ring on frame 4. Revised once after visual
+  review to raise/widen `team_stripes` proud of the shoulder spheres and tuck `pose_death` arms inward
+  (clearing initial `0px CROPPED` → `5px`). `unit_sprites.ron`: `shadow: (48.0, 26.0)`.
+  - Bake margins (`base / _team`): idle `25/63px`, move `30/63px`, attack `7/58px`, death `5/49px`.
+- **`arclight`** (`3,660` tris, 7 parts): mirrored symmetric alabaster/gold floating pylons hovering
+  at `Z = 0.34 m`, calibrated violet core prism (zero pink clipping), thick tilted counter-rotating
+  rings, forward twin-prong beam aperture, bold `team_caps`. `unit_sprites.ron`: `shadow: (38.0, 20.0)`.
+  - Bake margins (`base / _team`): idle `55/55px`, move `45/44px`, attack `25/49px`, death `28/41px`.
+- **`worker`** (`3,712` tris, 5 parts): solid beveled armored treads, amber headlights, golden Alloy
+  nuggets in rear hopper, articulated rotary drill + cyan welding claw, broad `team_roof`; `attack`
+  clip serves as the looping gather/drilling animation. `unit_sprites.ron`: `shadow: (42.0, 22.0)`.
+  - Bake margins (`base / _team`): idle `24/87px`, move `20/85px`, attack `22/82px`, death `25/74px`.
+
+**2. Client-only Worker harvesting animation (`src/unit_sprites.rs`).**
+- Added read-only `gathering: bool` to `Sight` and `UnitAnim` (populated from
+  `GatherPhase::Harvesting { .. }`, with `GatherTarget` deposit `Position` supplying facing when no
+  combat `Target` exists).
+- When `gathering` is true, `UnitAnim::see`/`advance`/`frame` continuously loop `Clip::Attack`
+  (bypassing combat wind-up freeze and wrapping `% FRAMES`). Zero sim mutation.
+- Pinned by `unit_sprites::tests::worker_drills_while_harvesting_and_faces_deposit` (asserts facing
+  deposit, advancing past `HIT_FRAME`, and wrapping smoothly across `FRAMES`).
+
+**3. Verification (`art3-army-complete`, all `12 / 12` units & Generals = `120` sheets).**
+- `every_shipped_sheet_exists_at_its_declared_size`: validates all 12 entries in `unit_sprites.ron`
+  cover every `content().units` and `content().generals` id (`6 × 12 + 6 × 8 = 120` PNGs at exact
+  `3072 × 3072` / `2048 × 2048` dimensions).
+- `only_the_sheets_on_the_field_are_in_memory`: loads 8 figures (`33 / 120` images on demand) and
+  frees back to `1` (shadow) on field clear.
+- `only_a_unit_with_sheets_loses_its_square`: updated to pass a Generals-only `SpritesFile` subset so
+  unlisted-unit fallback stays exercised.
+- `cargo test --offline --lib`: **91/91 passed**.
+- Integration spot-check (`c6_live` 39/39, `critic_b2_ac4` 16/16, `m5_replay` 66/66): **121/121 passed**.
+- `cargo clippy --offline --all-targets -- -D warnings`: **0 warnings**.
+- `cargo build --offline --bin onus`: succeeded.
+- Reproduce any unit:
+  `blender -b --factory-startup -P assets/art/blender/onus-units/build_<id>.py` then sequentially
+  `blender -b assets/art/blender/onus-units/<id>_anim.blend -P assets/art/blender/onus-generals/anim/bake_sprites.py -- <id> 256 <clip>`.

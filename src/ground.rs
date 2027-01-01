@@ -311,6 +311,7 @@ mod tests {
                 pos: Vec2::ZERO,
                 cooldown: 0,
                 target: None,
+                gathering: false,
             },
             0,
         ));
