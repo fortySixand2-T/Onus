@@ -30,6 +30,7 @@ pub mod campaign_client;
 pub mod campaign_view;
 pub mod client;
 pub mod gate;
+pub mod ground;
 pub mod headless;
 pub mod input;
 pub mod metrics;
@@ -105,11 +106,11 @@ pub fn build_app() -> App {
                 ui::draw_selection,
                 ui::update_options_panel,
                 ui::report_rates,
-                ui::draw_nation_marks,
                 ui::show_wells,
                 ui::draw_well_rings,
             ),
         );
+    ground::add_ground(&mut app);
     unit_sprites::add_unit_sprites(&mut app);
     add_nation_pick(&mut app);
     add_sim_systems(&mut app, FixedUpdate);

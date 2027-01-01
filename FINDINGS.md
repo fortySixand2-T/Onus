@@ -8277,6 +8277,30 @@ coloured square. The sheets are baked from the animated model by
     `blender -b --factory-startup -P animate_<key>.py` then
     `blender -b general_<key>_anim.blend -P bake_sprites.py -- general_<key> 384 <clip>` (sequentially).
 
+## F-101 — Ashland ground tile, placeholder shadows, side rings & unified Y-sorting (ART step 2, client only)
+
+**Built.** `assets/art/ground/generate_ashland.py` generates a mathematically torus-periodic
+`512 × 512` RGBA dry-ash tile at `assets/sprites/ground/ashland.png` (`SEED = 42`, mean sRGB
+`[0.2158, 0.2015, 0.1826]`, luminance std `0.018`, edge wrap diffs `LR = 1.77 / 255`,
+`TB = 1.642 / 255`). `src/ground.rs` renders the tiled ground plane, adds soft oval shadows under
+unsprited units/buildings (despawned automatically once `UnitAnim` attaches so sprited units never
+double-shadow), replaces `ui::draw_nation_marks` with 55°-foreshortened `SIDE_COLORS` ellipses, and
+shares the unified Z-layer stack with `src/unit_sprites.rs` and `src/ui.rs`.
+
+**Decisions.**
+- S1. **Z-layer stack:** `GROUND_Z = -10.0`, `WELL_Z = -0.5` (excluded from `ui::sync_transform`
+  Y-sorting), `LYING_Z = 0.30` (wrecks), `STANDING_Z = 0.75` (units, buildings, sprites), using
+  `depth(y, base) = base - (y * 1e-4).clamp(-0.2, 0.2)`.
+- S2. **Side rings use `SIDE_COLORS`** (`draw_side_rings`), not nation colour, so mirror matches
+  remain immediately distinguishable on ash ground (`(28, 15)` for Generals; `(0.72×, 0.39×)` of
+  `unit_size` for squads).
+- S3. **Campaign map gating:** `campaign_view::sync_ground_visibility` keeps `BattleGround` visible
+  only during `Screen::Battle` so the campaign map and diplomacy screens stay clean.
+- S4. **Reproduce the tile:** `blender -b --factory-startup -P assets/art/ground/generate_ashland.py`.
+- S5. **Tests:** `ground::tests` verifies `512 × 512` seamless wrap (`< 4 / 255`), low-contrast
+  ash luminance, Z-ordering, mirror-match side-ring separation, placeholder shadow handoff, and
+  tick-for-tick state-hash determinism.
+
 - S11. **Sheets load when a General takes the field (2026-12-31).** All 72 were loaded at startup,
   2.5 GiB uncompressed on the GPU, in every mode. `UnitArt::request` now asks for a unit's sheets when
   the unit appears, and only for the rank layers it wears; `release_unused` drops them once no such unit

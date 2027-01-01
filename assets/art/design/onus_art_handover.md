@@ -364,7 +364,7 @@ battle zoom). Decisions are in `FINDINGS.md`, F-100.
 | Step | Art | Game code | Done when |
 |---|---|---|---|
 | **1. Prove it** | Ley-Warden: `idle`, `move`, `attack`, `death` | bake script; sprite player with 8 directions | it glides, turns and attacks in a real match |
-| **2. Ground it** | Ashland tile | ground, oval shadows, side-colour rings, draw order | things look like they stand on something |
+| **2. Ground it** | ~~Ashland tile~~ *(done, 2026-12-31, F-101)* | ~~ground, oval shadows, side-colour rings, draw order~~ *(done)* | things look like they stand on something |
 | **3. Army** | Ripper and Bulwark, then Sentinel, Ravager, Arclight, Worker | team tint, wrecks, Worker states | you can name every unit at normal zoom |
 | **4. Base** | HQ, Foundry, Gene-Vats, Spire, Alloy, ley-well | damage and work states | no coloured squares remain |
 | **5. Impact** | effects, `fx_nemesis` first | trigger effects | you can see who is countering whom |

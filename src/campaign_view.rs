@@ -17,6 +17,7 @@ use crate::campaign_client::{
     battle_text, diplomacy_text, map_text, over_text, story_text, CampaignSession, LiveBattle, Screen,
 };
 use crate::client::{nation_color, ClickTracker, CursorWorld, DragState};
+use crate::ground::{add_ground, BattleGround, GroundLayer};
 use crate::unit_sprites::{add_unit_sprites, UnitSprites};
 use crate::{input, ui};
 
@@ -49,6 +50,7 @@ pub fn add_campaign_view(app: &mut App) {
                 update_panel,
                 show_labels,
                 frame_camera,
+                sync_ground_visibility,
                 draw_map.run_if(in_state(Screen::Map).or_else(in_state(Screen::Diplomacy))),
             ),
         )
@@ -71,6 +73,7 @@ pub fn add_battle_view(app: &mut App) {
     app.init_resource::<CursorWorld>()
         .init_resource::<DragState>()
         .init_resource::<ClickTracker>()
+        .configure_sets(Update, GroundLayer.in_set(BattleView))
         .configure_sets(Update, UnitSprites.in_set(BattleView))
         .add_systems(
             Update,
@@ -86,12 +89,12 @@ pub fn add_battle_view(app: &mut App) {
                 ui::attach_visuals,
                 ui::sync_transform,
                 ui::draw_selection,
-                ui::draw_nation_marks,
                 ui::show_wells,
                 ui::draw_well_rings,
             )
                 .in_set(BattleView),
         );
+    add_ground(app);
     add_unit_sprites(app);
 }
 
@@ -103,6 +106,23 @@ fn frame_camera(screen: Res<State<Screen>>, mut cameras: Query<&mut Projection, 
             if o.scale != want {
                 o.scale = want;
             }
+        }
+    }
+}
+
+/// Show the tiled battlefield ground only while a battle is on screen.
+fn sync_ground_visibility(
+    screen: Res<State<Screen>>,
+    mut ground: Query<&mut Visibility, With<BattleGround>>,
+) {
+    let want = if *screen.get() == Screen::Battle {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut ground {
+        if *v != want {
+            *v = want;
         }
     }
 }

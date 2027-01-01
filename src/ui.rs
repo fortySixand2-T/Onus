@@ -7,11 +7,13 @@ use crate::client::*;
 use crate::sim::three::{EconomyMode, LeyWell};
 use crate::sim::*;
 
-/// Copy sim-space `Position` into the render `Transform`. One-way, every frame.
-pub fn sync_transform(mut query: Query<(&Position, &mut Transform)>) {
+/// Copy sim-space `Position` into the render `Transform` and Y-sort standing
+/// entities so lower-on-screen units/buildings draw in front. One-way, every frame.
+pub fn sync_transform(mut query: Query<(&Position, &mut Transform), Without<LeyWell>>) {
     for (pos, mut transform) in &mut query {
         transform.translation.x = pos.0.x;
         transform.translation.y = pos.0.y;
+        transform.translation.z = crate::ground::depth(pos.0.y, crate::ground::STANDING_Z);
     }
 }
 
@@ -252,26 +254,6 @@ pub fn tint_buildings(
     }
 }
 
-/// A ring in its nation's colour around every unit of a side that has one, so
-/// the opponent's army reads at a glance (units are filled by kind).
-pub fn draw_nation_marks(
-    mut gizmos: Gizmos,
-    content: Res<Content>,
-    rules: Option<Res<crate::sim::nation::NationRules>>,
-    units: Query<(&Position, &Faction, &UnitKind)>,
-) {
-    let Some(rules) = rules else { return };
-    for (pos, faction, kind) in &units {
-        if let Some(nation) = rules.nation_of(*faction) {
-            gizmos.circle_2d(
-                Isometry2d::from_translation(pos.0),
-                unit_size(*kind) * 0.75,
-                nation_color(&content, Some(nation)),
-            );
-        }
-    }
-}
-
 // ---- ley-wells (C3) ----------------------------------------------------------------
 
 /// Draw every ley-well in its holder's colour ([`well_color`]): the sim spawns
@@ -295,7 +277,7 @@ pub fn show_wells(
             None => {
                 commands.entity(e).insert((
                     Sprite::from_color(colour, Vec2::splat(WELL_SIZE)),
-                    Transform::from_translation(pos.0.extend(-0.5)),
+                    Transform::from_translation(pos.0.extend(crate::ground::WELL_Z)),
                 ));
             }
         }

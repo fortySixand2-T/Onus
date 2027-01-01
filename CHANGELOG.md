@@ -1100,6 +1100,17 @@
 - [2026-12-31] Modified: FINDINGS.md — added F-100 S10 recording all 5 new Generals, anim_kit.py, exact bake margins, and reproduction commands
 - [2026-12-31] Modified: assets/art/design/onus_3d_development.md — updated status to reflect all 6 Generals animated, baked, and wired
 - [2026-12-31] Modified: assets/art/design/onus_art_handover.md — updated status to reflect all 6 Generals completed (Step 6 Commanders art done)
+- [2026-12-31] Modified: .gitignore — ignored .DS_Store, __pycache__/, *.pyc, and *.blend1
+- [2026-12-31] Created: assets/art/ground/generate_ashland.py — deterministic torus-periodic 512 × 512 Ashland tile generator (low-contrast dry ash + subtle Voronoi mud-cracks)
+- [2026-12-31] Created: assets/sprites/ground/ashland.png — seamless 512 × 512 Ashland ground tile (LR/TB wrap diff 1.77/1.64 of 255)
+- [2026-12-31] Created: src/ground.rs — tiled battlefield ground, grounded placeholder shadows (auto-removed on UnitAnim), foreshortened SIDE_COLORS rings, shared Z-layer stack, and unit tests
+- [2026-12-31] Modified: src/unit_sprites.rs — exposed pub(crate) shadow_image and reused ground::depth / LYING_Z / STANDING_Z
+- [2026-12-31] Modified: src/ui.rs — Y-sorted standing entities in sync_transform (excluding LeyWell), kept wells at WELL_Z, retired draw_nation_marks in favor of ground::draw_side_rings
+- [2026-12-31] Modified: src/lib.rs — exported ground module and registered ground::add_ground in skirmish
+- [2026-12-31] Modified: src/campaign_view.rs — registered GroundLayer in BattleView and gated BattleGround visibility to Screen::Battle
+- [2026-12-31] Modified: FINDINGS.md — added F-101 documenting Step 2 ground tile, Z-layer stack, side rings, and campaign gating
+- [2026-12-31] Modified: assets/art/design/onus_3d_development.md — marked Step 2 (Ground) complete
+- [2026-12-31] Modified: assets/art/design/onus_art_handover.md — marked Step 2 (Ground it) complete
 - [2026-12-31] Modified: src/unit_sprites.rs — sheets load when a unit takes the field (only the rank layers it wears) and are freed when none is left, instead of all 72 at startup
 - [2026-12-31] Modified: src/unit_sprites_tests.rs — added only_the_sheets_on_the_field_are_in_memory (real asset server); updated the others for on-demand loading
 - [2026-12-31] Modified: tests/c6/battle.rs — UnitArt::new call updated for on-demand loading

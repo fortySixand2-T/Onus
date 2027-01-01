@@ -158,7 +158,7 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 
 Judge the six Generals in battle before modelling anything else. Changing the angle, scale or frame rate now means rebaking 72 sheets, and every new unit adds more.
 
-1. **Ground:** an ash ground tile and side-colour rings, so units look like they stand on something.
+1. ~~**Ground:**~~ **Done (2026-12-31, F-101):** seamless `512 × 512` Ashland tile (`assets/sprites/ground/ashland.png`), placeholder oval shadows, foreshortened `SIDE_COLORS` rings, and unified Y-sorting (`src/ground.rs`).
 2. **Army:** Ripper and Bulwark first, then Sentinel, Ravager, Arclight and Worker. This needs the numbering fix, team colour, and extra Worker clips for gathering and carrying.
 3. **Base:** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well.
 4. **Effects:** start with the 2× counter hit, which nothing on screen shows today.

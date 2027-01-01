@@ -261,7 +261,7 @@ fn load_unit_art(
 }
 
 /// A soft dark disc, stretched to an oval under each figure.
-fn shadow_image() -> Image {
+pub(crate) fn shadow_image() -> Image {
     const N: usize = 64;
     let mut data = Vec::with_capacity(N * N * 4);
     for y in 0..N {
@@ -463,12 +463,8 @@ pub fn add_unit_sprites(app: &mut App) {
 const GROUND: Anchor = Anchor(Vec2::new(0.0, 1.0 / 3.0 - 0.5));
 
 /// Lower on the screen is nearer, so it is drawn in front. Figures stand above
-/// the flat squares, and wrecks lie between the two.
-fn depth(y: f32, base: f32) -> f32 {
-    base - (y * 1e-4).clamp(-0.2, 0.2)
-}
-const STANDING: f32 = 0.75;
-const LYING: f32 = 0.3;
+/// the flat squares, and wrecks lie between the two. Shared with [`crate::ground`].
+use crate::ground::{depth, LYING_Z as LYING, STANDING_Z as STANDING};
 const LAYER_STEP: f32 = 1e-5;
 
 /// How many rank layers a General wears: one for the first step above plain,
