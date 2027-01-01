@@ -713,6 +713,7 @@ pub fn apply_commands(
     let side_defs = nation::Defs::new(&content, nations.as_deref()).in_economy(economy);
     let now = state.map(|s| s.tick()).unwrap_or(0);
     let mut log = log;
+    let mut place_seq: u64 = 0;
     let due = queue.0.take_due(now);
     if let Some(log) = log.as_mut() {
         log.record_late(due.iter().filter(|c| c.late).count() as u32);
@@ -906,14 +907,20 @@ pub fn apply_commands(
                 if matches!(attribution, Attribution::By(by) if by != faction) {
                     continue;
                 }
-                economy::place_building_with(
+                if economy::place_building_slotted(
                     side_defs,
                     &mut stock,
                     &mut commands,
                     faction,
                     building,
                     pos,
-                );
+                    Some(replay::SpawnSlot {
+                        stage: 0,
+                        seq: place_seq,
+                    }),
+                ) {
+                    place_seq += 1;
+                }
             }
             Order::Train { building, unit } => {
                 // The building's faction pays, so only the building's faction

@@ -1117,3 +1117,13 @@
 - [2026-12-31] Modified: FINDINGS.md — added F-100 S11 on sheet loading and memory
 - [2026-12-31] Modified: assets/art/design/onus_art_handover.md — memory note says only units on the field are loaded
 - [2026-12-31] Modified: assets/art/design/onus_3d_development.md — on-demand sheet loading, 1.5x figure height, campaign command and next steps; matched to the online guide
+- [2026-12-31] Created: GAMEPLAY_IMPROVEMENT_PLAN.md — prioritized G1–G4 gameplay improvement roadmap grounded in codebase gaps (camera, RTS controls, 2x Nemesis VFX, separation, terrain maps, audio, HUD, F-091/F-096 balance closure)
+- [2026-12-31] Modified: src/sim/{replay,economy,mod,three,combat,battle,ai}.rs — resolved F-100 S6 with SpawnSlot + SimBatch + SimOrderKey ((0, Reverse(batch.0), id.0)); exact isomorphism of fresh Bevy 0.19 !index ordering independent of entity generations/recycling (104/104 goldens unchanged)
+- [2026-12-31] Modified: src/client.rs, src/unit_sprites.rs — added team_accent_color (nations.ron accent fallback SIDE_COLORS), SpriteDef.team, lazy _team overlay loading, TeamLayer rendering, Wreck tint preservation, and release_unused cleanup
+- [2026-12-31] Modified: assets/art/blender/onus-generals/anim/anim_kit.py — routed team* meshes to the "team" layer
+- [2026-12-31] Created: assets/art/blender/onus-units/build_{bulwark,ripper}.py, {bulwark,ripper}_anim.blend, assets/models/{bulwark,ripper}.glb — jointed 3D builders, glTF exports, and 4-clip animated source blends
+- [2026-12-31] Created: assets/sprites/{bulwark,ripper}/ — 16 new 2048 × 2048 RGBA sprite sheets (256 px cells at 80 px/m, base + _team layers, zero cropping; 88 total shipped sheets)
+- [2026-12-31] Modified: assets/data/unit_sprites.ron — wired bulwark and ripper with team: true, cell_px: 256, size: 96.0
+- [2026-12-31] Modified: src/unit_sprites_tests.rs — added F-100 S6 RED→GREEN same-tick numbering test, _team layer & tinting test, and updated shipped sheet verification to 8 units / 88 sheets
+- [2026-12-31] Modified: FINDINGS.md — added F-102 recording F-100 S6 fix, _team layer, bulwark/ripper models, exact bake margins, and disk note
+- [2026-12-31] Modified: assets/art/design/onus_3d_development.md, assets/art/design/onus_art_handover.md — marked F-100 S6 resolved, _team tinting shipped, and bulwark + ripper complete

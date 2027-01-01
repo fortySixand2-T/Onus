@@ -28,9 +28,12 @@ fn file() -> SpritesFile {
 fn every_shipped_sheet_exists_at_its_declared_size() {
     let assets = dir().parent().unwrap().to_path_buf();
     let f = file();
-    assert_eq!(f.units.len(), 6, "all six Generals");
-    let cell_by_unit: std::collections::BTreeMap<_, _> =
-        f.units.iter().map(|d| (d.unit.clone(), (d.cell_px, d.ranks))).collect();
+    assert_eq!(f.units.len(), 8, "six Generals plus bulwark and ripper");
+    let cell_by_unit: std::collections::BTreeMap<_, _> = f
+        .units
+        .iter()
+        .map(|d| (d.unit.clone(), (d.cell_px, d.ranks, d.team)))
+        .collect();
     let (asked, paths) = std::sync::mpsc::channel();
     let load = move |p| {
         asked.send(p).unwrap();
@@ -39,13 +42,17 @@ fn every_shipped_sheet_exists_at_its_declared_size() {
     let c = content();
     let mut art = UnitArt::new(f, &c, Handle::default(), load, |_| true);
     assert_eq!(paths.try_iter().count(), 0, "nothing is loaded before a unit needs it");
-    for (unit, (_, ranks)) in &cell_by_unit {
-        let unit = c.general_index(unit).unwrap();
+    for (unit, (_, ranks, _)) in &cell_by_unit {
+        let unit = unit_index(&c, unit).unwrap();
         assert_eq!(art.request(unit, *ranks), Some(*ranks));
         assert_eq!(art.request(unit, 0), Some(0), "asking again loads nothing more");
     }
     let paths: Vec<String> = paths.try_iter().collect();
-    assert_eq!(paths.len(), 6 * 4 * 3, "six Generals, four clips, a figure and two ranks");
+    assert_eq!(
+        paths.len(),
+        6 * 4 * 3 + 2 * 4 * 2,
+        "six Generals (base + 2 ranks) plus bulwark and ripper (base + team)"
+    );
     for p in paths {
         let png = std::fs::read(assets.join(&p)).unwrap_or_else(|e| panic!("{p}: {e}"));
         let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
@@ -440,4 +447,302 @@ fn only_the_sheets_on_the_field_are_in_memory() {
         clock(&mut app, Duration::ZERO);
     }
     assert_eq!(images(&app), 1, "the battle's sheets are freed");
+}
+
+// ---- F-100 S6: same-tick entity numbering determinism ---------------------
+
+#[test]
+fn same_tick_trained_units_keep_identical_sim_ids_with_sprites_and_wrecks() {
+    use crate::sim::economy::{Building, ProductionQueue, Stockpiles};
+    use crate::sim::{CommandQueue, Order, Position};
+
+    fn make_world(sprited: bool) -> App {
+        let c = content();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+            .insert_resource(c.clone())
+            .insert_resource(Stockpiles::starting(5_000))
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::sim::RateReport>()
+            .init_resource::<StateHashLog>();
+        crate::add_sim_systems(&mut app, Update);
+        if sprited {
+            app.init_resource::<Assets<Image>>()
+                .init_resource::<Assets<bevy::gizmos::GizmoAsset>>()
+                .init_gizmo_group::<DefaultGizmoConfigGroup>()
+                .add_systems(Update, (crate::ui::attach_visuals, crate::ui::sync_transform));
+            crate::ground::add_ground(&mut app);
+            add_unit_sprites(&mut app);
+            app.insert_resource(art(&c, true));
+        }
+
+        let hq = c.building_index("hq").unwrap();
+        let foundry = c.building_index("foundry").unwrap();
+        let gene_vats = c.building_index("gene_vats").unwrap();
+        for (faction, x) in [(Faction::A, -600.0), (Faction::B, 600.0)] {
+            app.world_mut().spawn((
+                Position(Vec2::new(x, 0.0)),
+                Building { def: hq },
+                faction,
+                ProductionQueue::default(),
+                crate::sim::combat::Health::from_building_def(&c, hq),
+            ));
+            app.world_mut().spawn((
+                Position(Vec2::new(x, 150.0)),
+                Building { def: foundry },
+                faction,
+                ProductionQueue::default(),
+                crate::sim::combat::Health::from_building_def(&c, foundry),
+            ));
+            app.world_mut().spawn((
+                Position(Vec2::new(x, -150.0)),
+                Building { def: gene_vats },
+                faction,
+                ProductionQueue::default(),
+                crate::sim::combat::Health::from_building_def(&c, gene_vats),
+            ));
+        }
+        app
+    }
+
+    let mut plain = make_world(false);
+    let mut drawn = make_world(true);
+
+    // Tick once so initial buildings receive SimIds and sprites.
+    headless::step(&mut plain);
+    headless::step(&mut drawn);
+
+    let c = content();
+    let bulwark = c.unit_index("bulwark").unwrap();
+    let ripper = c.unit_index("ripper").unwrap();
+    let foundry = c.building_index("foundry").unwrap();
+
+    // Queue same-tick training on all 4 barracks, plus two same-tick building placements.
+    for app in [&mut plain, &mut drawn] {
+        let mut q = app.world_mut().query::<(Entity, &Building, &Faction)>();
+        let barracks: Vec<_> = q
+            .iter(app.world())
+            .filter(|(_, b, _)| b.def != c.building_index("hq").unwrap())
+            .map(|(e, b, f)| (e, b.def, *f))
+            .collect();
+        let mut cmds = app.world_mut().resource_mut::<CommandQueue>();
+        for (e, bdef, f) in barracks {
+            let unit = if bdef == foundry { bulwark } else { ripper };
+            cmds.0.push_back(Order::Train { building: e, unit }.issued_by(f));
+        }
+        cmds.0.push_back(
+            Order::Place {
+                faction: Faction::A,
+                building: foundry,
+                pos: Vec2::new(-450.0, 220.0),
+            }
+            .issued_by(Faction::A),
+        );
+        cmds.0.push_back(
+            Order::Place {
+                faction: Faction::B,
+                building: foundry,
+                pos: Vec2::new(450.0, 220.0),
+            }
+            .issued_by(Faction::B),
+        );
+    }
+
+    // In the sprited app only, overflow Bevy 0.19's 128-slot `local_free` buffer
+    // so recycled slots reach `shared.free`, placing `s2` (gen 1) on top of `s1`
+    // (gen 2) so two simultaneous spawns pop `gen 1` then `gen 2` — inverting
+    // `Entity::to_bits()` order relative to fresh gen-0 `!index` order.
+    let mut local_free_used = 0usize;
+    let mut leave_two_inverted = |app: &mut App| {
+        let flush_n = 129 - local_free_used;
+        let g0: Vec<Entity> = (0..flush_n)
+            .map(|_| app.world_mut().spawn(Transform::default()).id())
+            .collect();
+        for e in g0 {
+            app.world_mut().despawn(e);
+        }
+        // `local_free` now holds 1 item; `shared.free` holds 128 gen-1 slots.
+        let s1 = app.world_mut().spawn(Transform::default()).id(); // gen 1
+        for _ in 0..127 {
+            let _ = app.world_mut().spawn(Transform::default()).id();
+        }
+        let s2 = app.world_mut().spawn(Transform::default()).id(); // fresh gen 0
+        let pads: Vec<Entity> = (0..125)
+            .map(|_| app.world_mut().spawn(Transform::default()).id())
+            .collect();
+        for e in pads {
+            app.world_mut().despawn(e);
+        }
+        // `local_free` has 126 items: append `s1` (gen 2) and `s2` (gen 1), then flush.
+        app.world_mut().despawn(s1);
+        app.world_mut().despawn(s2);
+        let trigger = app.world_mut().spawn(Transform::default()).id();
+        app.world_mut().despawn(trigger);
+        local_free_used = 1;
+    };
+    leave_two_inverted(&mut drawn);
+
+    // Tick once to apply both same-tick Place orders, then advance right up to
+    // Ripper completion (1040 ticks) and invert the top two free-list slots again.
+    headless::tick(&mut plain, 1);
+    headless::tick(&mut drawn, 1);
+
+    headless::tick(&mut plain, 1_039);
+    headless::tick(&mut drawn, 1_039);
+    leave_two_inverted(&mut drawn);
+
+    headless::tick(&mut plain, 2);
+    headless::tick(&mut drawn, 2);
+
+    // Advance up to Bulwark completion (1300 ticks) and invert again.
+    headless::tick(&mut plain, 258);
+    headless::tick(&mut drawn, 258);
+    leave_two_inverted(&mut drawn);
+
+    headless::tick(&mut plain, 20);
+    headless::tick(&mut drawn, 20);
+
+    let snapshot = |app: &mut App| {
+        let world = app.world_mut();
+        let mut q = world.query::<(&SimId, &Faction, Option<&UnitDefIdx>, Option<&Building>, &Position)>();
+        let mut rows: Vec<_> = q
+            .iter(world)
+            .map(|(id, f, u, b, p)| {
+                (
+                    id.0,
+                    matches!(f, Faction::B),
+                    u.map(|x| x.0),
+                    b.map(|x| x.def),
+                    p.0.x.to_bits(),
+                    p.0.y.to_bits(),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    };
+
+    let plain_snap = snapshot(&mut plain);
+    let drawn_snap = snapshot(&mut drawn);
+    assert_eq!(plain_snap.len(), 12, "6 initial buildings + 2 placed foundries + 2 rippers + 2 bulwarks");
+    assert_eq!(plain_snap, drawn_snap, "SimIds diverged under client entity churn");
+    let hashes = |app: &App| format!("{:?}", app.world().resource::<StateHashLog>());
+    assert_eq!(hashes(&plain), hashes(&drawn), "StateHashLog diverged under client entity churn");
+}
+
+// ---- _team layer & nation-accent tinting -----------------------------------
+
+#[test]
+fn a_unit_with_team_layer_draws_its_nation_accent_and_frees_it_on_clear() {
+    let c = content();
+    let ron = r#"(
+        units: [
+            (unit: "bulwark", ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (46.0, 24.0)),
+        ],
+        rates: (idle: 6.0, travel: 12.0, attack: 15.0, death: 12.0),
+        windup_ticks: 12,
+        death_hold_secs: 0.8,
+    )"#;
+    let f = SpritesFile::from_ron(ron, &c).unwrap();
+    let (asked, paths) = std::sync::mpsc::channel();
+    let mut images = Assets::<Image>::default();
+    let unit_art = UnitArt::new(
+        f,
+        &c,
+        Handle::default(),
+        move |p| {
+            asked.send(p).unwrap();
+            images.add(Image::default())
+        },
+        |_| true,
+    );
+
+    let bulwark_idx = c.unit_index("bulwark").unwrap();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(Time::<Fixed>::from_hz(60.0))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+        .insert_resource(c.clone())
+        .init_resource::<MatchState>()
+        .add_systems(Update, (crate::ui::attach_visuals, crate::ui::sync_transform));
+    add_unit_sprites(&mut app);
+    app.insert_resource(unit_art);
+
+    let e_a = app
+        .world_mut()
+        .spawn((
+            crate::sim::Position(Vec2::new(-100.0, 0.0)),
+            UnitDefIdx(bulwark_idx),
+            crate::sim::UnitKind::Soldier,
+            Faction::A,
+        ))
+        .id();
+    let e_b = app
+        .world_mut()
+        .spawn((
+            crate::sim::Position(Vec2::new(100.0, 0.0)),
+            UnitDefIdx(bulwark_idx),
+            crate::sim::UnitKind::Soldier,
+            Faction::B,
+        ))
+        .id();
+
+    headless::tick(&mut app, 3);
+    let requested: Vec<String> = paths.try_iter().collect();
+    assert_eq!(requested.len(), 8, "4 base clips + 4 _team clips: {requested:?}");
+    assert!(requested.iter().any(|p| p == "sprites/bulwark/bulwark_idle_team.png"));
+
+    // Without NationRules, TeamLayer falls back to SIDE_COLORS.
+    let team_color_of = |app: &mut App, parent: Entity| {
+        let world = app.world_mut();
+        let children: Vec<Entity> = world.get::<Children>(parent).unwrap().iter().collect();
+        children
+            .into_iter()
+            .find_map(|ch| {
+                world.get::<TeamLayer>(ch)?;
+                Some((
+                    world.get::<Sprite>(ch).unwrap().color,
+                    world.get::<Sprite>(ch).unwrap().rect,
+                    world.get::<Transform>(ch).unwrap().translation.z,
+                ))
+            })
+            .unwrap()
+    };
+    let (ca, ra, za) = team_color_of(&mut app, e_a);
+    let (cb, _, _) = team_color_of(&mut app, e_b);
+    assert_eq!(ca, crate::client::SIDE_COLORS[0]);
+    assert_eq!(cb, crate::client::SIDE_COLORS[1]);
+    assert_eq!(ra, app.world().get::<Sprite>(e_a).unwrap().rect);
+    assert!(za > 0.0 && za < LAYER_STEP);
+
+    // Install NationRules: TeamLayer updates dynamically to nations.ron accent RGB.
+    let house_id = c.nations.iter().position(|n| n.id == "house").unwrap();
+    let forge_id = c.nations.iter().position(|n| n.id == "forgeborn").unwrap();
+    crate::sim::nation::install(
+        app.world_mut(),
+        &[Some("house".to_string()), Some("forgeborn".to_string())],
+    )
+    .unwrap();
+    headless::step(&mut app);
+    let (ha, _, _) = team_color_of(&mut app, e_a);
+    let (fb, _, _) = team_color_of(&mut app, e_b);
+    assert_eq!(ha, Color::linear_rgb(c.nations[house_id].accent.0, c.nations[house_id].accent.1, c.nations[house_id].accent.2));
+    assert_eq!(fb, Color::linear_rgb(c.nations[forge_id].accent.0, c.nations[forge_id].accent.1, c.nations[forge_id].accent.2));
+
+    // Death preserves the team accent on the wreck.
+    app.world_mut().despawn(e_a);
+    headless::tick(&mut app, 2);
+    let wreck = app.world_mut().query_filtered::<Entity, With<Wreck>>().single(app.world()).unwrap();
+    let (wc, _, _) = team_color_of(&mut app, wreck);
+    assert_eq!(wc, ha);
+
+    // Clearing the field releases both base and _team sheets.
+    app.world_mut().despawn(e_b);
+    clear(app.world_mut());
+    headless::tick(&mut app, 2);
+    let art_res = app.world().resource::<UnitArt>();
+    assert!(art_res.sets[&bulwark_idx].sheets.is_empty());
+    assert!(art_res.sets[&bulwark_idx].team.is_none());
 }

@@ -4,6 +4,7 @@
 //
 // `unit` is a unit or General id from units.ron. Its sheets are
 //   assets/sprites/<unit>/<unit>_<clip>.png          the figure
+//   assets/sprites/<unit>/<unit>_<clip>_team.png     neutral-grey nation-accent overlay (when team: true)
 //   assets/sprites/<unit>/<unit>_<clip>_r1.png, _r2  one more layer per rank
 // for the clips idle, move, attack and death: 8 frames across, 8 directions
 // down (S, SE, E, NE, N, NW, W, SW), square cells, the ground point centred
@@ -11,7 +12,7 @@
 // assets/art/blender/onus-generals/anim/bake_sprites.py.
 (
     units: [
-        // size: the cell's side on the map, in world units (384 px at 80 px/m, drawn at 1.5x modelled scale = 144.0 world units)
+        // size: the cell's side on the map, in world units (384 px / 256 px at 80 px/m, drawn at 1.5x modelled scale)
         // shadow: the soft oval under it, width and height in world units
         (unit: "general_focus",     ranks: 2, cell_px: 384, size: 144.0, shadow: (51.0, 27.0)),
         (unit: "general_logistics", ranks: 2, cell_px: 384, size: 144.0, shadow: (60.0, 36.0)),
@@ -19,6 +20,8 @@
         (unit: "general_bulwark",   ranks: 2, cell_px: 384, size: 144.0, shadow: (58.0, 30.0)),
         (unit: "general_frenzy",    ranks: 2, cell_px: 384, size: 144.0, shadow: (60.0, 34.0)),
         (unit: "general_endurance", ranks: 2, cell_px: 384, size: 144.0, shadow: (51.0, 27.0)),
+        (unit: "bulwark",           ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (46.0, 24.0)),
+        (unit: "ripper",            ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (36.0, 18.0)),
     ],
     // Frames per second.
     rates: (idle: 6.0, travel: 12.0, attack: 15.0, death: 12.0),

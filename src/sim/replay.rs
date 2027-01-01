@@ -145,6 +145,9 @@ pub struct SimIds {
     /// not. Entity generations keep a recycled index from colliding with the
     /// entry of the entity that used to hold it.
     by_entity: std::collections::BTreeMap<u64, SimId>,
+    /// Monotonic batch counter bumped each time [`identify`] assigns ids to a
+    /// non-empty set of entities (`F-100 S6`). Not hashed.
+    batch: u64,
 }
 
 impl SimIds {
@@ -179,13 +182,50 @@ impl SimIds {
     }
 }
 
+/// Which [`identify`] batch stamped an entity's [`SimId`]. Together with
+/// [`SimId`], `(0, Reverse(batch.0), id.0)` is an exact isomorphism of Bevy
+/// 0.19's fresh `gen = 0` `Entity::to_bits()` (`!index`) ordering across ticks
+/// while staying 100% independent of ECS generations and free-list recycling
+/// (`F-100 S6`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SimBatch(pub u64);
+
+/// Deterministic entity ordering key for sim passes.
+pub type SimOrderKey = (u8, std::cmp::Reverse<u64>, u64);
+
+/// Deterministic within-tick spawn sequence stamped by sim spawners so
+/// [`identify`] assigns [`SimId`]s in sim order rather than ECS entity-slot
+/// order (resolves `F-100 S6`). Removed immediately by [`identify`] once
+/// [`SimId`] is attached.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpawnSlot {
+    pub stage: u8,
+    pub seq: u64,
+}
+
+/// Deterministic entity ordering key for sim passes: prefers `(SimBatch, SimId)`
+/// over raw ECS allocation bits (`Entity::to_bits()`), falling back to
+/// `to_bits()` only for isolated unit-test worlds that never ran [`identify`].
+pub fn sim_order_key(
+    id: Option<&SimId>,
+    batch: Option<&SimBatch>,
+    entity: Entity,
+) -> SimOrderKey {
+    match (id, batch) {
+        (Some(id), Some(b)) => (0, std::cmp::Reverse(b.0), id.0),
+        _ => (1, std::cmp::Reverse(0), entity.to_bits()),
+    }
+}
+
 /// Give every *thing in the world* that does not have one a [`SimId`].
 ///
 /// "A thing in the world" is an entity with a [`Position`] — every unit,
-/// building and resource node has one, and nothing else in the sim does. New
-/// entities are identified in ascending `Entity::to_bits()` order, the same
-/// stable-order convention combat uses (F-007), so two runs that spawn the same
-/// things in the same tick issue the same ids.
+/// building and resource node has one, and nothing else in the sim does.
+/// Mid-tick sim spawns carry a [`SpawnSlot`] so their ids follow the sim's own
+/// spawn sequence (`Reverse((stage, seq))` matches Bevy 0.19's `NonMaxU32`
+/// `!index` order on fresh gen-0 spawns while being completely independent of
+/// ECS generations and free-list recycling, `F-100 S6`). Entities without a
+/// slot (tick-0 setup spawns) fall back to ascending `Entity::to_bits()`.
 ///
 /// It is an **exclusive** system, so the ids exist the moment it returns rather
 /// than at the next sync point, and it runs **twice** in the chain: once early
@@ -199,23 +239,29 @@ pub fn identify(world: &mut World) {
     if !world.contains_resource::<SimIds>() {
         world.init_resource::<SimIds>();
     }
-    let mut fresh: Vec<Entity> = world
-        .query_filtered::<Entity, (With<Position>, Without<SimId>)>()
+    let mut fresh: Vec<(Entity, Option<SpawnSlot>)> = world
+        .query_filtered::<(Entity, Option<&SpawnSlot>), (With<Position>, Without<SimId>)>()
         .iter(world)
+        .map(|(e, slot)| (e, slot.copied()))
         .collect();
     if fresh.is_empty() {
         return;
     }
-    fresh.sort_unstable_by_key(|e| e.to_bits());
+    fresh.sort_unstable_by_key(|(e, slot)| match slot {
+        Some(s) => (0u8, std::cmp::Reverse((s.stage, s.seq)), 0u64),
+        None => (1u8, std::cmp::Reverse((0u8, 0u64)), e.to_bits()),
+    });
     let mut assigned: Vec<(Entity, SimId)> = Vec::with_capacity(fresh.len());
-    world.resource_scope(|_w, mut ids: Mut<SimIds>| {
-        for e in fresh {
+    let batch = world.resource_scope(|_w, mut ids: Mut<SimIds>| {
+        ids.batch += 1;
+        for (e, _) in fresh {
             assigned.push((e, ids.assign(e)));
         }
+        SimBatch(ids.batch)
     });
     for (e, id) in assigned {
         if let Ok(mut ent) = world.get_entity_mut(e) {
-            ent.insert(id);
+            ent.insert((id, batch)).remove::<SpawnSlot>();
         }
     }
 }

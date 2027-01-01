@@ -8313,3 +8313,65 @@ shares the unified Z-layer stack with `src/unit_sprites.rs` and `src/ui.rs`.
 **For the user on the Mac (not judged by the harness):** whether it reads at battle zoom, the glide,
 turn and strike, the violet's strength, the size against the squares, and whether the 1.5 s hold at
 the end of a battle feels right.
+
+## F-102 — `F-100 S6` numbering fix, `_team` nation-accent tinting, and first army units (`bulwark`, `ripper`) (ART step 3)
+
+**1. `F-100 S6` resolved: deterministic `SimId` numbering & ordering under client entity churn.**
+- **Wall hit.** Client presentation (`PlaceholderShadow`, `RankLayer`, `TeamLayer`, `Wreck`) shares Bevy's
+  `World` entity allocator with the sim. In Bevy 0.19.1, `EntityIndex::to_bits()` stores bit-inverted
+  `!index` (so newer fresh indices have smaller `to_bits()`), `EntityGeneration` sits in the high 32
+  bits, and `remote_allocator.rs` buffers 128 freed slots in `local_free` before flushing to
+  `shared.free`. Once client churn recycles slots with mixed generations, sorting by `Entity::to_bits()`
+  flips `identify` order for same-tick spawns and ordering keys across sim passes.
+- **Test-first RED.** `unit_sprites::tests::same_tick_trained_units_keep_identical_sim_ids_with_sprites_and_wrecks`
+  overflows Bevy's 128-slot `local_free` buffer and places `(gen 1, gen 2)` at the top of `shared.free`
+  right before simultaneous `Order::Place` and `Order::Train` completions (`ripper` and `bulwark`).
+  Before the fix every pair flipped between `plain` and `drawn` (`(6,B)/(7,A)`, `(8,A)/(9,B)`,
+  `(10,A)/(11,B)` vs `(6,A)/(7,B)`, `(8,B)/(9,A)`, `(10,B)/(11,A)`).
+- **Fix.**
+  - `src/sim/replay.rs`: added `SpawnSlot { stage, seq }` (removed by `identify`), `SimBatch(u64)`
+    (monotonic per non-empty `identify` batch, unhashed), and `sim_order_key(Option<&SimId>, Option<&SimBatch>, Entity) -> SimOrderKey`
+    producing `(0, Reverse(batch.0), id.0)` — an exact isomorphism of Bevy 0.19's fresh `gen = 0`
+    `!index` ordering across and within ticks while ignoring ECS generations and free-list recycling.
+  - Stamped `SpawnSlot` at mid-tick sim spawners: `apply_commands` (`stage: 0`, via internal
+    `economy::place_building_slotted`), `economy::production` (`stage: 1`), and `three::spawn_wells`
+    (`stage: 2`).
+  - Replaced raw `Entity::to_bits()` sorting/tie-breaks with `sim_order_key` in
+    `economy::{repair_gather_claims, nearest_dropoff, gather, production}`, `combat::combat`,
+    `ai::{ai_commanders, nearest}`, `three::{hq_frame, channel}`, and `battle::{withdraw, auras}`
+    (preserving `AuraField::bonuses` sorted by `Entity::to_bits()` for `binary_search_by_key`).
+- **Evidence.** `same_tick_trained_units_keep_identical_sim_ids_with_sprites_and_wrecks` passes GREEN,
+  and all 10 golden suites (`b1_matchup`, `c1_golden`, `c2_golden`, `c3_golden`, `c4_autoresolve`,
+  `c5_golden`, `critic_b2_ac4`, `critic_b35_ac0b`, `critic_b4_probes`, `critic_p2`) pass 104/104
+  without changing a single golden hash.
+
+**2. `_team` overlay layer & nation-accent tinting (client only).**
+- `src/client.rs`: added `team_accent_color(content, rules, faction)` reading linear RGB `n.accent`
+  from `nations.ron` and falling back to `SIDE_COLORS` when no nation is installed.
+- `src/unit_sprites.rs`: added `#[serde(default)] pub team: bool` to `SpriteDef`, lazy `_team` sheet
+  loading in `UnitArt::request`, `TeamLayer` child sprite at `+0.5 * LAYER_STEP` (above `base`, below
+  `RankLayer(1)`), dynamic tint refresh in `animate_units`, team-colour preservation on `Wreck`, and
+  cleanup (`set.team = None`) in `release_unused`.
+- Verified by `unit_sprites::tests::a_unit_with_team_layer_draws_its_nation_accent_and_frees_it_on_clear`.
+
+**3. First two counter-pentagon combat units modelled, animated & baked (`256 × 256` @ `80 px/m`).**
+- `anim_kit.py::layer_of` now routes `team*` meshes to the `"team"` layer (`bake_sprites.py` bakes
+  `<id>_<clip>_team.png` automatically with `base` as holdout).
+- **`bulwark`** (`assets/art/blender/onus-units/build_bulwark.py` → `assets/models/bulwark.glb`,
+  `bulwark_anim.blend`, `8,508` tris, 8 jointed parts, `team_stripes` raised `0.024 m` proud of the
+  carapace in `#DEDEDE`, twin amber muzzle blasts on frame 4). `unit_sprites.ron`:
+  `ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (46.0, 24.0)`.
+  - Bake margins (`base / _team`, all `2048 × 2048`, zero cropping):
+    idle `11/76px`, move `6/73px`, attack `11/67px`, death `2/66px`.
+- **`ripper`** (`assets/art/blender/onus-units/build_ripper.py` → `assets/models/ripper.glb`,
+  `ripper_anim.blend`, `4,900` tris, 8 jointed parts, `team_dorsal` ridge plates raised `0.022 m` proud
+  of the chitin spine in `#DEDEDE`, crescent acid-lime `arc` slash flash on frame 4, curled pelvis-pivoted
+  death). `unit_sprites.ron`: `ranks: 0, team: true, cell_px: 256, size: 96.0, shadow: (36.0, 18.0)`.
+  - Bake margins (`base / _team`, all `2048 × 2048`, zero cropping):
+    idle `18/92px`, move `16/87px`, attack `12/83px`, death `10/71px`.
+- Reproduce either unit:
+  `blender -b --factory-startup -P assets/art/blender/onus-units/build_<id>.py` then sequentially
+  `blender -b assets/art/blender/onus-units/<id>_anim.blend -P assets/art/blender/onus-generals/anim/bake_sprites.py -- <id> 256 <clip>`.
+- **Disk hygiene note:** during baking `/System/Volumes/Data` dropped to `727 MiB` free because
+  `target/debug/` had grown to `20 GiB`; removed stale `incremental/`, `examples/`, and old test
+  executables (preserving Bevy `.rlib` caches) to restore `4.9 GiB` free.

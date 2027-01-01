@@ -393,6 +393,7 @@ enum RowKind {
 /// One unit as this tick's snapshot sees it.
 struct Row {
     entity: Entity,
+    order_key: crate::sim::replay::SimOrderKey,
     pos: Vec2,
     kind: RowKind,
     faction: Faction,
@@ -430,6 +431,8 @@ pub fn combat(
     nations: Option<Res<crate::sim::nation::NationRules>>,
     mut units: Query<(
         Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
         &Position,
         Option<&UnitDefIdx>,
         Option<&Building>,
@@ -444,13 +447,13 @@ pub fn combat(
     mut commands: Commands,
 ) {
     let defs = crate::sim::nation::Defs::new(&content, nations.as_deref());
-    // ---- snapshot (stable order: ascending entity index) --------------------
+    // ---- snapshot (stable order: prefers (SimBatch, SimId), F-100 S6) -------
     // `iter()` on a mutable query yields read-only items — the snapshot is taken
     // before anything is written, which is the whole point (see module docs).
     let mut rows: Vec<Row> = units
         .iter()
         .filter_map(
-            |(entity, pos, def, building, faction, health, cd, engaging, mt, gather, am)| {
+            |(entity, id, batch, pos, def, building, faction, health, cd, engaging, mt, gather, am)| {
                 // A unit if it has a definition, else a building if it is one;
                 // anything that is neither takes no part in combat at all.
                 let (kind, full) = match (def, building) {
@@ -463,6 +466,7 @@ pub fn combat(
                 };
                 Some(Row {
                     entity,
+                    order_key: crate::sim::replay::sim_order_key(id, batch, entity),
                     pos: pos.0,
                     kind,
                     faction: *faction,
@@ -484,7 +488,7 @@ pub fn combat(
             },
         )
         .collect();
-    rows.sort_unstable_by_key(|r| r.entity.to_bits());
+    rows.sort_unstable_by_key(|r| r.order_key);
     if rows.is_empty() {
         return;
     }

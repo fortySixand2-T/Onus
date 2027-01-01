@@ -290,12 +290,24 @@ pub type SplitClaim = Or<(
 /// It protects nothing ordered before it. Adding a fourth reader means ordering
 /// it after this system (F-008); that constraint is the reason this sweep is not
 /// simply folded into [`gather`].
-pub fn repair_gather_claims(split: Query<Entity, SplitClaim>, mut commands: Commands) {
-    // Stable order: the work is per-entity and order-independent, but the
-    // *commands* it queues are not, and determinism is cheaper than an argument.
-    let mut broken: Vec<Entity> = split.iter().collect();
-    broken.sort_unstable_by_key(|e| e.to_bits());
-    for e in broken {
+pub fn repair_gather_claims(
+    split: Query<
+        (
+            Entity,
+            Option<&crate::sim::replay::SimId>,
+            Option<&crate::sim::replay::SimBatch>,
+        ),
+        SplitClaim,
+    >,
+    mut commands: Commands,
+) {
+    // Stable order: prefers (SimBatch, SimId) over raw entity bits (F-100 S6).
+    let mut broken: Vec<(Entity, crate::sim::replay::SimOrderKey)> = split
+        .iter()
+        .map(|(e, id, batch)| (e, crate::sim::replay::sim_order_key(id, batch, e)))
+        .collect();
+    broken.sort_unstable_by_key(|(_, k)| *k);
+    for (e, _) in broken {
         release_gather_job(&mut commands.entity(e));
     }
 }
@@ -311,27 +323,28 @@ pub fn release_gather_job(ent: &mut EntityCommands) {
 
 // ---- the gather loop -------------------------------------------------------
 
-/// Nearest drop-off building of `faction`, by squared distance with the entity
-/// index as the tie-break (so the choice never depends on query order).
+/// Nearest drop-off building of `faction`, by squared distance with the sim
+/// order key as the tie-break (so the choice never depends on query order or
+/// entity recycling).
 fn nearest_dropoff(
     content: &Content,
     faction: Faction,
     from: Vec2,
-    dropoffs: &[(Entity, Vec2, usize, Faction)],
+    dropoffs: &[(Entity, crate::sim::replay::SimOrderKey, Vec2, usize, Faction)],
 ) -> Option<Vec2> {
     dropoffs
         .iter()
-        .filter(|(_, _, def, f)| {
+        .filter(|(_, _, _, def, f)| {
             *f == faction && content.buildings.get(*def).is_some_and(|b| b.dropoff)
         })
         .min_by(|a, b| {
-            let da = a.1.distance_squared(from);
-            let db = b.1.distance_squared(from);
+            let da = a.2.distance_squared(from);
+            let db = b.2.distance_squared(from);
             da.partial_cmp(&db)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.0.to_bits().cmp(&b.0.to_bits()))
+                .then(a.1.cmp(&b.1))
         })
-        .map(|(_, pos, _, _)| *pos)
+        .map(|(_, _, pos, _, _)| *pos)
 }
 
 /// Drive every gathering worker one tick through walk → harvest → return →
@@ -346,12 +359,21 @@ pub fn gather(
     // The three-resource economy (C3), if this match plays it: the yield bonus.
     mut three: Option<ResMut<ThreeEconomy>>,
     mut nodes: Query<(&Position, &mut ResourceNode)>,
-    buildings: Query<(Entity, &Position, &Building, &Faction)>,
+    buildings: Query<(
+        Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
+        &Position,
+        &Building,
+        &Faction,
+    )>,
     // `Carrying` is optional here on purpose: the query must *see* every entity
     // that carries a gather marker, including one that has no business holding
     // it, so the economy can take the marker back (below).
     mut workers: Query<(
         Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
         &Position,
         &UnitDefIdx,
         &Faction,
@@ -365,18 +387,24 @@ pub fn gather(
     let gather_range = content.economy.gather_range;
     let deposit_range = content.economy.deposit_range;
 
-    let dropoffs: Vec<(Entity, Vec2, usize, Faction)> = buildings
+    let dropoffs: Vec<(Entity, crate::sim::replay::SimOrderKey, Vec2, usize, Faction)> = buildings
         .iter()
-        .map(|(e, p, b, f)| (e, p.0, b.def, *f))
+        .map(|(e, id, batch, p, b, f)| {
+            (e, crate::sim::replay::sim_order_key(id, batch, e), p.0, b.def, *f)
+        })
         .collect();
 
-    // Stable processing order: ascending entity index, independent of archetype
-    // layout. Matters when two workers race for the last Alloy in a deposit.
-    let mut acting: Vec<Entity> = workers.iter().map(|(e, ..)| e).collect();
-    acting.sort_unstable_by_key(|e| e.to_bits());
+    // Stable processing order: prefers (SimBatch, SimId), falling back to
+    // entity bits for isolated tests without `identify` (F-100 S6).
+    let mut acting: Vec<(Entity, crate::sim::replay::SimOrderKey)> = workers
+        .iter()
+        .map(|(e, id, batch, ..)| (e, crate::sim::replay::sim_order_key(id, batch, e)))
+        .collect();
+    acting.sort_unstable_by_key(|(_, k)| *k);
 
-    for entity in acting {
-        let Ok((_, pos, def_idx, faction, target, carrying, mut phase)) = workers.get_mut(entity)
+    for (entity, _) in acting {
+        let Ok((_, _, _, pos, def_idx, faction, target, carrying, mut phase)) =
+            workers.get_mut(entity)
         else {
             continue;
         };
@@ -513,13 +541,27 @@ pub fn place_building_with(
     building: usize,
     pos: Vec2,
 ) -> bool {
+    place_building_slotted(defs, stock, commands, faction, building, pos, None)
+}
+
+/// Internal variant that attaches a deterministic [`SpawnSlot`](crate::sim::replay::SpawnSlot)
+/// so `identify` ignores ECS entity-slot recycling (`F-100 S6`).
+pub(crate) fn place_building_slotted(
+    defs: Defs,
+    stock: &mut Stockpiles,
+    commands: &mut Commands,
+    faction: Faction,
+    building: usize,
+    pos: Vec2,
+    slot: Option<crate::sim::replay::SpawnSlot>,
+) -> bool {
     let Some(def) = defs.building(faction, building) else {
         return false;
     };
     if !stock.try_spend(faction, def.alloy_cost) {
         return false;
     }
-    commands.spawn((
+    let mut spawned = commands.spawn((
         Position(pos),
         Building { def: building },
         faction,
@@ -528,6 +570,9 @@ pub fn place_building_with(
         // pool its `mvp_defense` buys, exactly as a unit does.
         defs.building_health(faction, building),
     ));
+    if let Some(slot) = slot {
+        spawned.insert(slot);
+    }
     true
 }
 
@@ -579,21 +624,33 @@ pub fn enqueue_unit_with(
 /// Advance each building's production queue by one tick and spawn the head item
 /// when its timer runs out. **Never charges Alloy** — the cost was taken when
 /// the item was enqueued, so a unit is paid for exactly once.
+#[allow(clippy::type_complexity)]
 pub fn production(
     content: Res<Content>,
     // The match's nations (C2): a unit enters with its side's HP pool.
     nations: Option<Res<NationRules>>,
     mut produced: ResMut<Produced>,
-    mut buildings: Query<(Entity, &Position, &Faction, &mut ProductionQueue)>,
+    mut buildings: Query<(
+        Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
+        &Position,
+        &Faction,
+        &mut ProductionQueue,
+    )>,
     mut commands: Commands,
 ) {
-    // Stable order (ascending entity index) so spawn order never depends on
-    // archetype/query layout.
-    let mut ordered: Vec<Entity> = buildings.iter().map(|(e, ..)| e).collect();
-    ordered.sort_unstable_by_key(|e| e.to_bits());
+    // Stable order (prefers (SimBatch, SimId) over raw entity bits, F-100 S6)
+    // so spawn order never depends on archetype layout or client entity recycling.
+    let mut ordered: Vec<(Entity, crate::sim::replay::SimOrderKey)> = buildings
+        .iter()
+        .map(|(e, id, batch, ..)| (e, crate::sim::replay::sim_order_key(id, batch, e)))
+        .collect();
+    ordered.sort_unstable_by_key(|(_, k)| *k);
 
-    for entity in ordered {
-        let Ok((_, pos, faction, mut queue)) = buildings.get_mut(entity) else {
+    let mut spawn_seq: u64 = 0;
+    for (entity, _) in ordered {
+        let Ok((_, _, _, pos, faction, mut queue)) = buildings.get_mut(entity) else {
             continue;
         };
         let (pos, faction) = (pos.0, *faction);
@@ -619,7 +676,12 @@ pub fn production(
             // Every unit enters the world killable, with the HP pool its
             // `defense` stat buys (M4b).
             Defs::new(&content, nations.as_deref()).unit_health(faction, done.unit),
+            crate::sim::replay::SpawnSlot {
+                stage: 1,
+                seq: spawn_seq,
+            },
         ));
+        spawn_seq += 1;
         if def.gathers {
             spawned.insert(Carrying(0));
         }

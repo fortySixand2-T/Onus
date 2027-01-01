@@ -506,6 +506,10 @@ pub fn spawn_wells(world: &mut World, a: Vec2, b: Vec2) {
                 progress: 0,
                 state: WellState::Empty,
             },
+            crate::sim::replay::SpawnSlot {
+                stage: 2,
+                seq: site as u64,
+            },
         ));
     }
 }
@@ -515,15 +519,23 @@ pub fn spawn_wells(world: &mut World, a: Vec2, b: Vec2) {
 /// when a side has none.
 pub fn hq_frame(world: &mut World) -> Option<(Vec2, Vec2)> {
     let content = world.resource::<Content>().clone();
-    let mut q = world.query::<(Entity, &Position, &Building, &Faction)>();
-    let mut best: [Option<(u64, Vec2)>; 2] = [None, None];
-    for (e, p, b, f) in q.iter(world) {
+    let mut q = world.query::<(
+        Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
+        &Position,
+        &Building,
+        &Faction,
+    )>();
+    let mut best: [Option<(crate::sim::replay::SimOrderKey, Vec2)>; 2] = [None, None];
+    for (e, id, batch, p, b, f) in q.iter(world) {
         if !content.buildings.get(b.def).is_some_and(|d| d.victory) {
             continue;
         }
         let s = slot(*f);
-        if best[s].is_none_or(|(bits, _)| e.to_bits() < bits) {
-            best[s] = Some((e.to_bits(), p.0));
+        let key = crate::sim::replay::sim_order_key(id, batch, e);
+        if best[s].is_none_or(|(k, _)| key < k) {
+            best[s] = Some((key, p.0));
         }
     }
     Some((best[0]?.1, best[1]?.1))
@@ -534,10 +546,17 @@ pub type Holds = Or<(With<UnitDefIdx>, With<Building>)>;
 
 /// Channel Aether: decide who holds each well this tick, advance its holder's
 /// progress, and bank `per_interval` to the holder on each full interval.
+#[allow(clippy::type_complexity)]
 pub fn channel(
     content: Res<Content>,
     mut stock: ResMut<Stockpiles>,
-    mut wells: Query<(Entity, &Position, &mut LeyWell)>,
+    mut wells: Query<(
+        Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
+        &Position,
+        &mut LeyWell,
+    )>,
     presence: Query<(&Position, &Faction), Holds>,
 ) {
     let Some(t) = &content.three_resource else {
@@ -551,12 +570,15 @@ pub fn channel(
     for (p, f) in &presence {
         near[slot(*f)].push(p.0);
     }
-    // Stable order: ascending entity, so the banking order never depends on
-    // the query's.
-    let mut order: Vec<Entity> = wells.iter().map(|(e, ..)| e).collect();
-    order.sort_unstable_by_key(|e| e.to_bits());
-    for e in order {
-        let Ok((_, pos, mut well)) = wells.get_mut(e) else {
+    // Stable order: prefers (SimBatch, SimId) over entity bits (F-100 S6), so
+    // the banking order never depends on query order or client entity recycling.
+    let mut order: Vec<(Entity, crate::sim::replay::SimOrderKey)> = wells
+        .iter()
+        .map(|(e, id, batch, ..)| (e, crate::sim::replay::sim_order_key(id, batch, e)))
+        .collect();
+    order.sort_unstable_by_key(|(_, k)| *k);
+    for (e, _) in order {
+        let Ok((_, _, _, pos, mut well)) = wells.get_mut(e) else {
             continue;
         };
         let here = SIDES.map(|f| near[slot(f)].iter().any(|p| p.distance_squared(pos.0) <= r2));

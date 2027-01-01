@@ -991,6 +991,7 @@ pub fn withdraw(
         &UnitDefIdx,
         Option<&Health>,
         Option<&SimId>,
+        Option<&crate::sim::replay::SimBatch>,
         Has<General>,
     )>,
     mut queues: Query<(&Faction, &mut ProductionQueue)>,
@@ -1008,9 +1009,11 @@ pub fn withdraw(
         .iter()
         .filter(|(_, _, f, ..)| battle.retreat_ordered[faction_slot(**f)].is_some())
         .collect();
-    rows.sort_unstable_by_key(|(e, ..)| e.to_bits());
+    rows.sort_unstable_by_key(|(e, _, _, _, _, id, batch, _)| {
+        crate::sim::replay::sim_order_key(*id, *batch, *e)
+    });
     let tick = state.tick();
-    for (e, pos, f, def, health, id, general) in rows {
+    for (e, pos, f, def, health, id, _, general) in rows {
         let edge = battle.edges[faction_slot(*f)];
         if edge.reached(pos.0) {
             let hp = health
@@ -1117,17 +1120,45 @@ pub fn auras(
     content: Res<Content>,
     nations: Option<Res<NationRules>>,
     mut field: ResMut<AuraField>,
-    generals: Query<(Entity, &Position, &Faction, &UnitDefIdx, Option<&AuraRank>), With<General>>,
-    units: Query<(Entity, &Position, &Faction, &UnitDefIdx), Without<General>>,
+    generals: Query<
+        (
+            Entity,
+            Option<&SimId>,
+            Option<&crate::sim::replay::SimBatch>,
+            &Position,
+            &Faction,
+            &UnitDefIdx,
+            Option<&AuraRank>,
+        ),
+        With<General>,
+    >,
+    units: Query<
+        (
+            Entity,
+            Option<&SimId>,
+            Option<&crate::sim::replay::SimBatch>,
+            &Position,
+            &Faction,
+            &UnitDefIdx,
+        ),
+        Without<General>,
+    >,
 ) {
     let mut gs: Vec<_> = generals
         .iter()
-        .map(|(e, p, f, d, r)| (e.to_bits(), p.0, *f, d.0, r.copied()))
+        .map(|(e, id, batch, p, f, d, r)| {
+            (crate::sim::replay::sim_order_key(id, batch, e), p.0, *f, d.0, r.copied())
+        })
         .collect();
     gs.sort_unstable_by_key(|g| g.0);
-    let mut us: Vec<_> = units.iter().map(|(e, p, f, d)| (e.to_bits(), p.0, *f, d.0)).collect();
+    let mut us: Vec<_> = units
+        .iter()
+        .map(|(e, id, batch, p, f, d)| {
+            (crate::sim::replay::sim_order_key(id, batch, e), e.to_bits(), p.0, *f, d.0)
+        })
+        .collect();
     us.sort_unstable_by_key(|u| u.0);
-    let domain: Vec<Option<usize>> = us.iter().map(|u| content.domain_of(u.3)).collect();
+    let domain: Vec<Option<usize>> = us.iter().map(|u| content.domain_of(u.4)).collect();
     let domains = content.resources.len();
 
     // best[u][k]: the strongest factor of kind k reaching unit u.
@@ -1149,7 +1180,7 @@ pub fn auras(
         in_reach.extend(
             us.iter()
                 .enumerate()
-                .filter(|(_, u)| u.2 == gside && u.1.distance_squared(gpos) <= r2)
+                .filter(|(_, u)| u.3 == gside && u.2.distance_squared(gpos) <= r2)
                 .map(|(i, _)| i),
         );
         let factor = match g.aura.scaling {
@@ -1184,13 +1215,13 @@ pub fn auras(
                 apply_modifiers(&mut bonus, &g.aura.modifiers, factor);
             }
         }
-        if let (Some(syn), Some(own)) = (synthesis[faction_slot(u.2)], domain[i]) {
+        if let (Some(syn), Some(own)) = (synthesis[faction_slot(u.3)], domain[i]) {
             let r2 = syn.radius * syn.radius;
             let others = distinct_domains(
                 domains,
                 us.iter()
                     .enumerate()
-                    .filter(|&(j, v)| j != i && v.2 == u.2 && v.1.distance_squared(u.1) <= r2)
+                    .filter(|&(j, v)| j != i && v.3 == u.3 && v.2.distance_squared(u.2) <= r2)
                     .map(|(j, _)| domain[j]),
                 Some(own),
             )
@@ -1200,9 +1231,10 @@ pub fn auras(
             }
         }
         if bonus != StatBonus::NONE {
-            field.bonuses.push((u.0, bonus));
+            field.bonuses.push((u.1, bonus));
         }
     }
+    field.bonuses.sort_unstable_by_key(|(k, _)| *k);
 }
 
 /// A `Regen` aura: every `mvp_battle.regen_interval_ticks` ticks, each unit

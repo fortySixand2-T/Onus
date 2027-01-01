@@ -317,6 +317,7 @@ struct UnitRow {
 /// One ley-well (C3), as the commander sees it.
 struct WellRow {
     entity: Entity,
+    order_key: crate::sim::replay::SimOrderKey,
     pos: Vec2,
     state: WellState,
 }
@@ -333,18 +334,21 @@ struct BuildingRow {
     queued: usize,
 }
 
-/// Nearest of `candidates` to `from`, ties broken by ascending entity index so
-/// the choice never depends on query order.
-fn nearest(candidates: &[(Entity, Vec2)], from: Vec2) -> Option<(Entity, Vec2)> {
+/// Nearest of `candidates` to `from`, ties broken by `sim_order_key` so the
+/// choice never depends on query order or client entity recycling (`F-100 S6`).
+fn nearest(
+    candidates: &[(Entity, crate::sim::replay::SimOrderKey, Vec2)],
+    from: Vec2,
+) -> Option<(Entity, Vec2)> {
     candidates
         .iter()
         .min_by(|a, b| {
-            let (da, db) = (a.1.distance_squared(from), b.1.distance_squared(from));
+            let (da, db) = (a.2.distance_squared(from), b.2.distance_squared(from));
             da.partial_cmp(&db)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.0.to_bits().cmp(&b.0.to_bits()))
+                .then(a.1.cmp(&b.1))
         })
-        .copied()
+        .map(|(e, _, p)| (*e, *p))
 }
 
 // ---- the system -------------------------------------------------------------
@@ -372,6 +376,8 @@ pub fn ai_commanders(
     three: Option<Res<ThreeEconomy>>,
     units: Query<(
         Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
         &Position,
         &UnitDefIdx,
         &Faction,
@@ -380,43 +386,80 @@ pub fn ai_commanders(
         Option<&MoveTarget>,
         Option<&AttackMoveDest>,
     )>,
-    buildings: Query<(Entity, &Position, &Building, &Faction, &ProductionQueue)>,
-    nodes: Query<(Entity, &Position), With<ResourceNode>>,
-    wells: Query<(Entity, &Position, &LeyWell)>,
+    buildings: Query<(
+        Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
+        &Position,
+        &Building,
+        &Faction,
+        &ProductionQueue,
+    )>,
+    nodes: Query<
+        (
+            Entity,
+            Option<&crate::sim::replay::SimId>,
+            Option<&crate::sim::replay::SimBatch>,
+            &Position,
+        ),
+        With<ResourceNode>,
+    >,
+    wells: Query<(
+        Entity,
+        Option<&crate::sim::replay::SimId>,
+        Option<&crate::sim::replay::SimBatch>,
+        &Position,
+        &LeyWell,
+    )>,
 ) {
     if ai.0.is_empty() {
         return;
     }
 
-    // ---- snapshot, in a stable order ---------------------------------------
-    let mut unit_rows: Vec<UnitRow> = units
+    // ---- snapshot, in a stable order (prefers (SimBatch, SimId), F-100 S6) -
+    let mut unit_rows: Vec<(UnitRow, crate::sim::replay::SimOrderKey)> = units
         .iter()
-        .map(|(entity, pos, def, faction, job, general, to, attack_to)| UnitRow {
-            entity,
-            pos: pos.0,
-            def: def.0,
-            faction: *faction,
-            on_a_job: job.is_some(),
-            general,
-            dest: attack_to.map(|d| d.0).or(to.map(|t| t.0)),
+        .map(|(entity, id, batch, pos, def, faction, job, general, to, attack_to)| {
+            (
+                UnitRow {
+                    entity,
+                    pos: pos.0,
+                    def: def.0,
+                    faction: *faction,
+                    on_a_job: job.is_some(),
+                    general,
+                    dest: attack_to.map(|d| d.0).or(to.map(|t| t.0)),
+                },
+                crate::sim::replay::sim_order_key(id, batch, entity),
+            )
         })
         .collect();
-    unit_rows.sort_unstable_by_key(|r| r.entity.to_bits());
+    unit_rows.sort_unstable_by_key(|(_, k)| *k);
+    let unit_rows: Vec<UnitRow> = unit_rows.into_iter().map(|(r, _)| r).collect();
 
-    let mut building_rows: Vec<BuildingRow> = buildings
+    let mut building_rows: Vec<(BuildingRow, crate::sim::replay::SimOrderKey)> = buildings
         .iter()
-        .map(|(entity, pos, b, faction, q)| BuildingRow {
-            entity,
-            pos: pos.0,
-            def: b.def,
-            faction: *faction,
-            queued: q.items.len(),
+        .map(|(entity, id, batch, pos, b, faction, q)| {
+            (
+                BuildingRow {
+                    entity,
+                    pos: pos.0,
+                    def: b.def,
+                    faction: *faction,
+                    queued: q.items.len(),
+                },
+                crate::sim::replay::sim_order_key(id, batch, entity),
+            )
         })
         .collect();
-    building_rows.sort_unstable_by_key(|r| r.entity.to_bits());
+    building_rows.sort_unstable_by_key(|(_, k)| *k);
+    let building_rows: Vec<BuildingRow> = building_rows.into_iter().map(|(r, _)| r).collect();
 
-    let mut node_rows: Vec<(Entity, Vec2)> = nodes.iter().map(|(e, p)| (e, p.0)).collect();
-    node_rows.sort_unstable_by_key(|(e, _)| e.to_bits());
+    let mut node_rows: Vec<(Entity, crate::sim::replay::SimOrderKey, Vec2)> = nodes
+        .iter()
+        .map(|(e, id, batch, p)| (e, crate::sim::replay::sim_order_key(id, batch, e), p.0))
+        .collect();
+    node_rows.sort_unstable_by_key(|(_, k, _)| *k);
 
     // The three-resource economy (C3): only when the match plays it. An
     // Alloy-only commander sees no wells and prices everything in Alloy, so
@@ -426,15 +469,23 @@ pub fn ai_commanders(
     } else {
         EconomyMode::Alloy
     };
-    let mut well_rows: Vec<WellRow> = wells
+    let mut well_rows: Vec<(WellRow, crate::sim::replay::SimOrderKey)> = wells
         .iter()
-        .map(|(entity, p, w)| WellRow {
-            entity,
-            pos: p.0,
-            state: w.state(),
+        .map(|(entity, id, batch, p, w)| {
+            let key = crate::sim::replay::sim_order_key(id, batch, entity);
+            (
+                WellRow {
+                    entity,
+                    order_key: key,
+                    pos: p.0,
+                    state: w.state(),
+                },
+                key,
+            )
         })
         .collect();
-    well_rows.sort_unstable_by_key(|w| w.entity.to_bits());
+    well_rows.sort_unstable_by_key(|(_, k)| *k);
+    let well_rows: Vec<WellRow> = well_rows.into_iter().map(|(r, _)| r).collect();
     let wells_view: WellsView = three
         .as_ref()
         .and(content.three_resource.as_ref())
@@ -480,7 +531,7 @@ fn think(
     stock: &Stockpiles,
     units: &[UnitRow],
     buildings: &[BuildingRow],
-    nodes: &[(Entity, Vec2)],
+    nodes: &[(Entity, crate::sim::replay::SimOrderKey, Vec2)],
     wells: WellsView,
     battle: Option<(&BattleState, &GeneralAiDef)>,
     mut battle_journal: Option<&mut BattleAiJournal>,
@@ -659,7 +710,7 @@ fn economy(
     stock: &Stockpiles,
     units: &[UnitRow],
     buildings: &[BuildingRow],
-    nodes: &[(Entity, Vec2)],
+    nodes: &[(Entity, crate::sim::replay::SimOrderKey, Vec2)],
     keepers: &[Entity],
     hq_entity: Entity,
     hq_pos: Vec2,
@@ -944,15 +995,16 @@ impl Posts {
         enemy_hq: Option<Vec2>,
     ) -> Self {
         let me = c.faction;
-        let all: Vec<(Entity, Vec2)> = wells.iter().map(|w| (w.entity, w.pos)).collect();
+        let all: Vec<(Entity, crate::sim::replay::SimOrderKey, Vec2)> =
+            wells.iter().map(|w| (w.entity, w.order_key, w.pos)).collect();
         let Some(home) = nearest(&all, hq_pos) else {
             return Posts::default();
         };
         let enemy_home = enemy_hq.and_then(|p| nearest(&all, p)).map(|(e, _)| e);
-        let others: Vec<(Entity, Vec2)> = all
+        let others: Vec<(Entity, crate::sim::replay::SimOrderKey, Vec2)> = all
             .iter()
             .copied()
-            .filter(|(e, _)| *e != home.0 && Some(*e) != enemy_home)
+            .filter(|(e, _, _)| *e != home.0 && Some(*e) != enemy_home)
             .collect();
         // "An enemy is on it": the enemy holds it or contests it (a keeper
         // standing there turns an enemy's take into a contest).

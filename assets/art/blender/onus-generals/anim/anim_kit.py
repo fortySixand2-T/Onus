@@ -70,6 +70,8 @@ def layer_of(part_name):
         return "r1"
     if part_name.startswith("r2"):
         return "r2"
+    if part_name.startswith("team"):
+        return "team"
     return "base"
 
 

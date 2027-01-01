@@ -23,7 +23,7 @@ Real-time 3D is worth its cost only if you want a camera that rotates or tilts, 
 5. **Judge in the game** with `cargo run`: does it read at battle zoom? If not, go back to step 2,
    adjust and rebake. If so, start the next unit with the same camera, light and scale.
 
-All **six Generals** (`general_focus`, `general_logistics`, `general_synthesis`, `general_bulwark`, `general_frenzy`, `general_endurance`) have completed all steps: animated `.blend` files via `animate_<key>.py` + shared `anim_kit.py`, **72 baked `3072 × 3072` RGBA sheets** (`384 px` cells at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` (`FINDINGS.md`, F-100 S9–S10). Ordinary units have concept images only.
+All **six Generals** (`general_focus`, `general_logistics`, `general_synthesis`, `general_bulwark`, `general_frenzy`, `general_endurance`) plus **`bulwark` and `ripper`** (with neutral-grey `_team` nation-accent layers) have completed all steps: animated `.blend` files, **88 baked RGBA sheets** (`72` General `3072 × 3072` + `16` unit `2048 × 2048` at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` (`FINDINGS.md`, F-100 S9–S10, F-102). The remaining four ordinary units have concept images only.
 
 ## Model it so it can move
 
@@ -147,8 +147,8 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 
 ### Known limits
 
-- **Trainable units need one fix first.** Wrecks and rank layers can change the order in which units trained on the same tick are numbered. Lockstep and replays depend on that order (`FINDINGS.md`, F-100 S6).
-- **Team colour isn’t drawn yet.** The bake script can make a separate team layer, but the game doesn’t tint or show one.
+- ~~**Trainable units need one fix first.**~~ **Resolved (2026-12-31, F-102):** `SpawnSlot` + `SimBatch` + `SimOrderKey` decouple same-tick `SimId` numbering and sim iteration order from ECS generations and client entity recycling (104/104 golden tests unchanged).
+- ~~**Team colour isn’t drawn yet.**~~ **Shipped (2026-12-31, F-102):** units with `team: true` in `unit_sprites.ron` load `_team` sheets tinted dynamically by `nations.ron` `accent` (falling back to `SIDE_COLORS`).
 - **A unit’s first strike has no wind-up**, because nothing in the game announces it.
 - **Coloured squares can overlap sprites** until every unit has art.
 - **Buildings and resources aren’t supported yet.** The sprite player handles units and Generals only.
@@ -159,7 +159,7 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 Judge the six Generals in battle before modelling anything else. Changing the angle, scale or frame rate now means rebaking 72 sheets, and every new unit adds more.
 
 1. ~~**Ground:**~~ **Done (2026-12-31, F-101):** seamless `512 × 512` Ashland tile (`assets/sprites/ground/ashland.png`), placeholder oval shadows, foreshortened `SIDE_COLORS` rings, and unified Y-sorting (`src/ground.rs`).
-2. **Army:** Ripper and Bulwark first, then Sentinel, Ravager, Arclight and Worker. This needs the numbering fix, team colour, and extra Worker clips for gathering and carrying.
+2. **Army:** ~~Ripper and Bulwark~~ **done (2026-12-31, F-102)**; next: Sentinel, Ravager, Arclight and Worker (plus extra Worker clips for gathering and carrying).
 3. **Base:** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well.
 4. **Effects:** start with the 2× counter hit, which nothing on screen shows today.
 5. ~~**The other five Generals.**~~ **Done (2026-12-31, F-100 S10):** all 6 Generals are animated, baked (`384 px`), and wired in `unit_sprites.ron`.

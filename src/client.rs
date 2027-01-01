@@ -190,6 +190,26 @@ pub fn nation_color(content: &Content, nation: Option<usize>) -> Color {
         })
 }
 
+/// The team-layer tint for `faction`'s units: the nation's **accent** colour
+/// from `nations.ron` (several main colours are similar dark greys, art
+/// handover §2), falling back to `SIDE_COLORS` when no nation is installed.
+pub fn team_accent_color(
+    content: &Content,
+    rules: Option<&crate::sim::nation::NationRules>,
+    faction: Faction,
+) -> Color {
+    rules
+        .and_then(|r| r.nation_of(faction))
+        .and_then(|k| content.nations.get(k))
+        .map_or_else(
+            || SIDE_COLORS[if faction == Faction::A { 0 } else { 1 }],
+            |n| {
+                let (r, g, b) = n.accent;
+                Color::linear_rgb(r, g, b)
+            },
+        )
+}
+
 /// The label a side wears on screen: who it is, and its nation.
 pub fn nation_label_text(content: &Content, faction: Faction, nation: Option<usize>) -> String {
     let who = if faction == PLAYER_FACTION { "You" } else { "Opponent" };

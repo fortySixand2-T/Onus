@@ -18,10 +18,12 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use serde::Deserialize;
 
+use crate::client::team_accent_color;
 use crate::sim::battle::{AuraRank, BattleState};
 use crate::sim::economy::UnitDefIdx;
+use crate::sim::nation::NationRules;
 use crate::sim::replay::SimId;
-use crate::sim::{AttackCooldown, Content, MatchState, Position, Target};
+use crate::sim::{AttackCooldown, Content, Faction, MatchState, Position, Target};
 
 /// Frames in a clip, and directions in a sheet.
 pub const FRAMES: usize = 8;
@@ -47,6 +49,10 @@ const TURN_SLACK: f32 = 5.0;
 pub struct SpriteDef {
     pub unit: String,
     pub ranks: usize,
+    /// Whether this unit has a neutral-grey `_team` overlay sheet tinted by
+    /// nation accent (`nations.ron`) or `SIDE_COLORS`.
+    #[serde(default)]
+    pub team: bool,
     pub cell_px: u32,
     pub size: f32,
     pub shadow: (f32, f32),
@@ -153,6 +159,9 @@ struct ArtSet {
     /// `sheets[layer][clip]`: the figure, then one layer per rank. Only the
     /// layers asked for so far; none while the unit is not on the field.
     sheets: Vec<[Handle<Image>; 4]>,
+    /// Optional neutral-grey `_team` overlay sheets (`def.team == true`),
+    /// loaded lazily alongside `sheets` and released with them.
+    team: Option<[Handle<Image>; 4]>,
 }
 
 type LoadSheet = Box<dyn FnMut(String) -> Handle<Image> + Send + Sync>;
@@ -185,7 +194,7 @@ impl UnitArt {
         let mut sets = BTreeMap::new();
         for def in file.units {
             let unit = unit_index(content, &def.unit).expect("SpritesFile admits only known units");
-            sets.insert(unit, ArtSet { def, sheets: Vec::new() });
+            sets.insert(unit, ArtSet { def, sheets: Vec::new(), team: None });
         }
         Self {
             sets,
@@ -205,13 +214,26 @@ impl UnitArt {
     fn request(&mut self, unit: usize, rank: usize) -> Option<usize> {
         let set = self.sets.get_mut(&unit)?;
         let rank = rank.min(set.def.ranks);
+        let id = &set.def.unit;
         for layer in set.sheets.len()..=rank {
             let suffix = if layer == 0 { String::new() } else { format!("_r{layer}") };
-            let id = &set.def.unit;
             let clips = Clip::ALL.map(|clip| (self.load)(format!("sprites/{id}/{id}_{}{suffix}.png", clip.name())));
             set.sheets.push(clips);
         }
-        set.sheets[..=rank].iter().flatten().all(|h| (self.is_loaded)(h)).then_some(rank)
+        if set.def.team && set.team.is_none() {
+            let clips = Clip::ALL.map(|clip| (self.load)(format!("sprites/{id}/{id}_{}_team.png", clip.name())));
+            set.team = Some(clips);
+        }
+        let base_ready = set.sheets[..=rank].iter().flatten().all(|h| (self.is_loaded)(h));
+        let team_ready = set
+            .team
+            .as_ref()
+            .is_none_or(|clips| clips.iter().all(|h| (self.is_loaded)(h)));
+        (base_ready && team_ready).then_some(rank)
+    }
+
+    pub fn has_team(&self, unit: usize) -> bool {
+        self.sets.get(&unit).is_some_and(|s| s.def.team)
     }
 
     /// The image and the cell of it that `layer` shows.
@@ -222,6 +244,14 @@ impl UnitArt {
         (set.sheets[layer][clip as usize].clone(), Rect::from_corners(min, min + Vec2::splat(c)))
     }
 
+    fn team_cell(&self, unit: usize, clip: Clip, frame: usize, facing: usize) -> Option<(Handle<Image>, Rect)> {
+        let set = self.sets.get(&unit)?;
+        let team = set.team.as_ref()?;
+        let c = set.def.cell_px as f32;
+        let min = Vec2::new(frame as f32 * c, facing as f32 * c);
+        Some((team[clip as usize].clone(), Rect::from_corners(min, min + Vec2::splat(c))))
+    }
+
     fn sprite(&self, unit: usize, layer: usize, clip: Clip, frame: usize, facing: usize) -> Sprite {
         let (image, rect) = self.cell(unit, layer, clip, frame, facing);
         Sprite {
@@ -230,6 +260,17 @@ impl UnitArt {
             custom_size: Some(Vec2::splat(self.sets[&unit].def.size)),
             ..default()
         }
+    }
+
+    fn team_sprite(&self, unit: usize, clip: Clip, frame: usize, facing: usize, color: Color) -> Option<Sprite> {
+        let (image, rect) = self.team_cell(unit, clip, frame, facing)?;
+        Some(Sprite {
+            image,
+            rect: Some(rect),
+            custom_size: Some(Vec2::splat(self.sets[&unit].def.size)),
+            color,
+            ..default()
+        })
     }
 }
 
@@ -315,6 +356,8 @@ pub struct UnitAnim {
     pub unit: usize,
     /// Rank layers drawn over the figure.
     pub rank: usize,
+    /// Optional team-accent tint for a `_team` overlay layer.
+    pub team_color: Option<Color>,
     pub clip: Clip,
     /// Frames into the clip.
     pub at: f32,
@@ -329,6 +372,7 @@ impl UnitAnim {
         Self {
             unit,
             rank,
+            team_color: None,
             clip: Clip::Idle,
             at: 0.0,
             facing,
@@ -399,6 +443,10 @@ impl UnitAnim {
 /// A sheet layer drawn over the figure it is a child of: its rank.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RankLayer(pub usize);
+
+/// A neutral-grey `_team` overlay sheet tinted with the nation's accent colour.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TeamLayer;
 
 /// What a dead unit leaves, playing its death and then lying where it fell.
 /// It has no `Position`: it is not on the sim's field.
@@ -496,6 +544,16 @@ fn dress(commands: &mut Commands, entity: Entity, art: &UnitArt, a: &UnitAnim, s
                     Transform::from_xyz(0.0, 0.0, -LAYER_STEP),
                 ));
             }
+            if let Some(color) = a.team_color {
+                if let Some(sprite) = art.team_sprite(a.unit, a.clip, f, d, color) {
+                    c.spawn((
+                        sprite,
+                        GROUND,
+                        Transform::from_xyz(0.0, 0.0, 0.5 * LAYER_STEP),
+                        TeamLayer,
+                    ));
+                }
+            }
             for layer in 1..=a.rank {
                 c.spawn((
                     art.sprite(a.unit, layer, a.clip, f, d),
@@ -512,13 +570,15 @@ fn dress(commands: &mut Commands, entity: Entity, art: &UnitArt, a: &UnitAnim, s
 #[allow(clippy::type_complexity)] // a Bevy query filter reads worse as a type alias
 fn dress_units(
     mut art: ResMut<UnitArt>,
+    content: Res<Content>,
+    rules: Option<Res<NationRules>>,
     new: Query<
-        (Entity, &UnitDefIdx, &Position, Option<&AuraRank>, Option<&AttackCooldown>),
+        (Entity, &UnitDefIdx, &Position, Option<&Faction>, Option<&AuraRank>, Option<&AttackCooldown>),
         (With<Sprite>, Without<UnitAnim>),
     >,
     mut commands: Commands,
 ) {
-    for (e, unit, pos, rank, cooldown) in &new {
+    for (e, unit, pos, faction, rank, cooldown) in &new {
         let Some(layers) = art.request(unit.0, rank_layers(rank)) else {
             continue;
         };
@@ -529,16 +589,30 @@ fn dress_units(
         };
         // The sides start left and right of the middle, facing it.
         let facing = facing_of(Vec2::new(-pos.0.x, 0.0)).unwrap_or(0);
-        let anim = UnitAnim::new(unit.0, layers, seen, facing);
+        let mut anim = UnitAnim::new(unit.0, layers, seen, facing);
+        if art.has_team(unit.0) {
+            let f = faction.copied().unwrap_or(Faction::A);
+            anim.team_color = Some(team_accent_color(&content, rules.as_deref(), f));
+        }
         dress(&mut commands, e, &art, &anim, true);
         commands.entity(e).insert(anim);
     }
 }
 
-type Layers<'w, 's> = Query<'w, 's, (&'static mut Sprite, &'static RankLayer), Without<UnitAnim>>;
+type Layers<'w, 's> =
+    Query<'w, 's, (&'static mut Sprite, &'static RankLayer), (Without<UnitAnim>, Without<TeamLayer>)>;
+type TeamLayers<'w, 's> =
+    Query<'w, 's, &'static mut Sprite, (With<TeamLayer>, Without<UnitAnim>, Without<RankLayer>)>;
 
-/// Put `a`'s current frame on its figure and rank layers.
-fn draw(art: &UnitArt, a: &UnitAnim, sprite: &mut Sprite, children: Option<&Children>, layers: &mut Layers) {
+/// Put `a`'s current frame on its figure, team layer, and rank layers.
+fn draw(
+    art: &UnitArt,
+    a: &UnitAnim,
+    sprite: &mut Sprite,
+    children: Option<&Children>,
+    layers: &mut Layers,
+    team_layers: &mut TeamLayers,
+) {
     let (f, d) = (a.frame(), a.facing);
     let set = |s: &mut Sprite, layer: usize| {
         let (image, rect) = art.cell(a.unit, layer, a.clip, f, d);
@@ -549,35 +623,50 @@ fn draw(art: &UnitArt, a: &UnitAnim, sprite: &mut Sprite, children: Option<&Chil
     for child in children.into_iter().flatten() {
         if let Ok((mut s, layer)) = layers.get_mut(*child) {
             set(&mut s, layer.0);
+        } else if let Ok(mut s) = team_layers.get_mut(*child) {
+            if let Some((image, rect)) = art.team_cell(a.unit, a.clip, f, d) {
+                s.image = image;
+                s.rect = Some(rect);
+            }
+            if let Some(color) = a.team_color {
+                s.color = color;
+            }
         }
     }
 }
 
 /// Choose each unit's clip when the sim has ticked, and run it on.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn animate_units(
     time: Res<Time>,
     sim: Res<MatchState>,
     art: Res<UnitArt>,
+    content: Res<Content>,
+    rules: Option<Res<NationRules>>,
     mut field: ResMut<OnField>,
-    mut units: Query<(
-        &mut UnitAnim,
-        &Position,
-        Option<&AttackCooldown>,
-        Option<&Target>,
-        &mut Sprite,
-        &mut Transform,
-        Option<&Children>,
-    )>,
+    mut units: Query<
+        (
+            &mut UnitAnim,
+            &Position,
+            Option<&Faction>,
+            Option<&AttackCooldown>,
+            Option<&Target>,
+            &mut Sprite,
+            &mut Transform,
+            Option<&Children>,
+        ),
+        (Without<RankLayer>, Without<TeamLayer>),
+    >,
     places: Query<&Position>,
     mut layers: Layers,
+    mut team_layers: TeamLayers,
 ) {
     let secs = time.delta_secs();
     let ticked = field.tick != Some(sim.tick());
     field.tick = Some(sim.tick());
     field.paused = if ticked { 0.0 } else { field.paused + secs };
     let paused = field.paused > PAUSE_SECS;
-    for (mut a, pos, cooldown, target, mut sprite, mut transform, children) in &mut units {
+    for (mut a, pos, faction, cooldown, target, mut sprite, mut transform, children) in &mut units {
         a.advance(secs, &art.rates);
         if ticked {
             let seen = Sight {
@@ -589,8 +678,12 @@ fn animate_units(
         } else if paused && (a.clip != Clip::Attack || a.at >= FRAMES as f32) {
             a.show(Clip::Idle);
         }
+        if a.team_color.is_some() {
+            let f = faction.copied().unwrap_or(Faction::A);
+            a.team_color = Some(team_accent_color(&content, rules.as_deref(), f));
+        }
         transform.translation.z = depth(pos.0.y, STANDING);
-        draw(&art, &a, &mut sprite, children, &mut layers);
+        draw(&art, &a, &mut sprite, children, &mut layers, &mut team_layers);
     }
 }
 
@@ -624,12 +717,14 @@ fn leave_wrecks(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn animate_wrecks(
     time: Res<Time>,
     art: Res<UnitArt>,
     mut field: ResMut<OnField>,
-    mut wrecks: Query<(&mut Wreck, &mut Sprite, Option<&Children>), Without<RankLayer>>,
+    mut wrecks: Query<(&mut Wreck, &mut Sprite, Option<&Children>), (Without<RankLayer>, Without<TeamLayer>)>,
     mut layers: Layers,
+    mut team_layers: TeamLayers,
 ) {
     let secs = time.delta_secs();
     field.falling = 0;
@@ -640,7 +735,7 @@ fn animate_wrecks(
         w.holds -= secs;
         w.anim.advance(secs, &art.rates);
         field.falling += usize::from(w.holds > 0.0);
-        draw(&art, &w.anim, &mut sprite, children, &mut layers);
+        draw(&art, &w.anim, &mut sprite, children, &mut layers, &mut team_layers);
     }
 }
 
@@ -651,6 +746,7 @@ fn release_unused(mut art: ResMut<UnitArt>, units: Query<&UnitDefIdx>, wrecks: Q
     for (unit, set) in &mut art.sets {
         if !shown.contains(unit) {
             set.sheets.clear();
+            set.team = None;
         }
     }
 }
