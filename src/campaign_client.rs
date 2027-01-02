@@ -434,6 +434,9 @@ fn clear_field(world: &mut World) {
     crate::base_sprites::clear(world);
     crate::base_sprites::release_all(world);
     crate::battle_fx::clear(world);
+    crate::fx_sprites::clear(world);
+    crate::fx_sprites::release_all(world);
+    crate::camera::clear_shake(world);
     crate::client::reset_battle_input(world);
     world.remove_resource::<BattleState>();
     world.remove_resource::<AuraField>();

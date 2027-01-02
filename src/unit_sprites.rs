@@ -653,6 +653,7 @@ fn draw(
         let (image, rect) = art.cell(a.unit, layer, a.clip, f, d);
         s.image = image;
         s.rect = Some(rect);
+        s.color = Color::WHITE;
     };
     set(sprite, 0);
     for child in children.into_iter().flatten() {

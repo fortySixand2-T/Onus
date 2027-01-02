@@ -38,6 +38,61 @@ impl Default for BattleCamera {
     }
 }
 
+/// Zero-drift transient camera shake (General / HQ death impacts).
+/// Unapplied before `input::update_cursor` and `pan_and_zoom_camera`, and
+/// applied in `PostUpdate` before `TransformSystems::Propagate`, so manual
+/// panning, dragging, and mouse picking always see the true un-shaken camera.
+#[derive(Resource, Default, Debug, Clone)]
+pub struct CameraShake {
+    amplitude: f32,
+    remaining: f32,
+    duration: f32,
+    elapsed: f32,
+    applied_offset: Vec2,
+}
+
+impl CameraShake {
+    pub fn trigger(&mut self, amplitude: f32, duration: f32) {
+        if amplitude <= 0.0 || duration <= 0.0 {
+            return;
+        }
+        let current_eff = if self.remaining > 0.0 && self.duration > 0.0 {
+            let frac = (self.remaining / self.duration).clamp(0.0, 1.0);
+            self.amplitude * frac * frac
+        } else {
+            0.0
+        };
+        if self.remaining <= 0.0 || amplitude >= current_eff {
+            self.amplitude = amplitude;
+            self.duration = duration;
+            self.remaining = duration;
+            self.elapsed = 0.0;
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.remaining > 0.0
+    }
+}
+
+/// Immediately remove any active camera shake offset and reset `CameraShake`.
+pub fn clear_shake(world: &mut World) {
+    let offset = world
+        .get_resource_mut::<CameraShake>()
+        .map(|mut s| {
+            let o = s.applied_offset;
+            *s = CameraShake::default();
+            o
+        })
+        .unwrap_or(Vec2::ZERO);
+    if offset != Vec2::ZERO {
+        for mut tf in world.query_filtered::<&mut Transform, With<Camera2d>>().iter_mut(world) {
+            tf.translation.x -= offset.x;
+            tf.translation.y -= offset.y;
+        }
+    }
+}
+
 /// System set for battle camera controls so modes can gate it (e.g. off during
 /// `PickPhase::Picking` where Arrow keys choose nations, or outside `Screen::Battle`).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -47,12 +102,75 @@ pub struct BattleCameraSet;
 pub fn add_battle_camera(app: &mut App) {
     // After the cursor: a drag measured with last frame's cursor point, which
     // the camera has moved away from since, is applied twice (F-105).
-    app.init_resource::<BattleCamera>().add_systems(
-        Update,
-        pan_and_zoom_camera
-            .in_set(BattleCameraSet)
-            .after(crate::input::update_cursor),
+    app.init_resource::<BattleCamera>()
+        .init_resource::<CameraShake>()
+        .add_systems(
+            Update,
+            (
+                unapply_camera_shake
+                    .before(crate::input::update_cursor)
+                    .before(pan_and_zoom_camera),
+                pan_and_zoom_camera
+                    .in_set(BattleCameraSet)
+                    .after(crate::input::update_cursor),
+            ),
+        )
+        .add_systems(
+            PostUpdate,
+            apply_camera_shake.before(bevy::transform::TransformSystems::Propagate),
+        );
+}
+
+fn unapply_camera_shake(
+    mut shake: ResMut<CameraShake>,
+    mut cameras: Query<&mut Transform, With<Camera2d>>,
+) {
+    let off = shake.applied_offset;
+    if off == Vec2::ZERO {
+        return;
+    }
+    shake.applied_offset = Vec2::ZERO;
+    for mut tf in &mut cameras {
+        tf.translation.x -= off.x;
+        tf.translation.y -= off.y;
+    }
+}
+
+fn apply_camera_shake(
+    time: Res<Time<Real>>,
+    mut shake: ResMut<CameraShake>,
+    mut cameras: Query<(&mut Transform, &Projection), With<Camera2d>>,
+) {
+    let dt = time.delta_secs().min(0.25);
+    if shake.remaining <= 0.0 || shake.duration <= 0.0 {
+        shake.remaining = 0.0;
+        shake.applied_offset = Vec2::ZERO;
+        return;
+    }
+    shake.elapsed += dt;
+    shake.remaining = (shake.remaining - dt).max(0.0);
+    if shake.remaining <= 0.0 {
+        shake.applied_offset = Vec2::ZERO;
+        return;
+    }
+    let frac = (shake.remaining / shake.duration).clamp(0.0, 1.0);
+    let t = shake.elapsed;
+    let dir = Vec2::new(
+        (t * 47.0).sin() * 0.75 + (t * 83.0).cos() * 0.25,
+        (t * 61.0).cos() * 0.75 + (t * 97.0).sin() * 0.25,
     );
+    let Ok((mut tf, proj)) = cameras.single_mut() else {
+        shake.applied_offset = Vec2::ZERO;
+        return;
+    };
+    let scale = match proj {
+        Projection::Orthographic(o) => o.scale,
+        _ => 1.0,
+    };
+    let offset = dir * (shake.amplitude * frac * frac * scale.clamp(0.4, 1.8));
+    tf.translation.x += offset.x;
+    tf.translation.y += offset.y;
+    shake.applied_offset = offset;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -232,5 +350,42 @@ mod tests {
             _ => panic!("expected orthographic projection"),
         };
         assert!(scale < 1.0 && scale >= BattleCamera::default().min_scale, "got scale {scale}");
+    }
+
+    #[test]
+    fn camera_shake_offsets_during_pulse_and_settles_with_zero_drift() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(0.05)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<CursorWorld>()
+            .add_message::<MouseWheel>();
+        add_battle_camera(&mut app);
+
+        let start = Vec3::new(120.0, -45.0, 0.0);
+        let cam = app
+            .world_mut()
+            .spawn((
+                Camera2d,
+                Transform::from_translation(start),
+                Projection::Orthographic(OrthographicProjection::default_2d()),
+            ))
+            .id();
+
+        app.update();
+        app.world_mut().resource_mut::<CameraShake>().trigger(12.0, 0.25);
+        app.update();
+        let shaken = app.world().get::<Transform>(cam).unwrap().translation;
+        assert!(shaken.distance(start) > 0.1, "expected shake offset, got {shaken:?}");
+
+        // Advance past the shake duration; camera must rest exactly at start.
+        for _ in 0..8 {
+            app.update();
+        }
+        let settled = app.world().get::<Transform>(cam).unwrap().translation;
+        assert!(settled.distance(start) < 1e-4, "camera drifted: start={start:?} settled={settled:?}");
+        assert!(!app.world().resource::<CameraShake>().is_active());
+        assert_eq!(app.world().resource::<CameraShake>().applied_offset, Vec2::ZERO);
     }
 }

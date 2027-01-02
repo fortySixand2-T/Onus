@@ -32,6 +32,7 @@ pub mod campaign;
 pub mod campaign_client;
 pub mod campaign_view;
 pub mod client;
+pub mod fx_sprites;
 pub mod gate;
 pub mod ground;
 pub mod headless;
@@ -128,6 +129,8 @@ pub fn build_app() -> App {
     app.configure_sets(Update, camera::BattleCameraSet.run_if(client::match_started));
     battle_fx::add_battle_fx(&mut app);
     app.configure_sets(Update, battle_fx::BattleFx.run_if(client::match_started));
+    fx_sprites::add_fx_sprites(&mut app);
+    app.configure_sets(Update, fx_sprites::FxSprites.run_if(client::match_started));
     add_nation_pick(&mut app);
     add_sim_systems(&mut app, FixedUpdate);
     add_replay_writer(&mut app, replay_config);

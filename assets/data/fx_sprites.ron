@@ -1,0 +1,20 @@
+// Single-row 8-frame RGBA combat & environment FX sheets (src/fx_sprites.rs).
+// Presentation only: the sim never reads this file.
+// Asset files live in assets/sprites/fx/<id>.png (8 frames x 1 row).
+(
+    effects: [
+        (id: "fx_nemesis",   cell_px: 256, size: 112.0, fps: 14.5, loops: false),
+        (id: "fx_beam",      cell_px: 128, size:  28.0, fps: 28.0, loops: false),
+        (id: "fx_muzzle",    cell_px: 128, size:  46.0, fps: 36.0, loops: false),
+        (id: "fx_slash",     cell_px: 256, size:  72.0, fps: 32.0, loops: false),
+        (id: "fx_slam",      cell_px: 256, size: 108.0, fps: 26.0, loops: false),
+        (id: "fx_hit",       cell_px: 128, size:  42.0, fps: 40.0, loops: false),
+        (id: "fx_smoke",     cell_px: 128, size:  68.0, fps:  9.0, loops: true),
+        (id: "fx_fire",      cell_px: 128, size:  54.0, fps: 12.0, loops: true),
+        (id: "fx_explosion", cell_px: 512, size: 220.0, fps: 14.0, loops: false),
+        (id: "fx_dust",      cell_px: 128, size:  58.0, fps: 16.0, loops: false),
+    ],
+    hit_flash_secs: 0.08,
+    general_death_shake: (amplitude: 9.0, duration: 0.34),
+    hq_death_shake:      (amplitude: 14.0, duration: 0.48),
+)

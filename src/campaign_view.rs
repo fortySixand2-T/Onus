@@ -81,6 +81,7 @@ pub fn add_battle_view(app: &mut App) {
         .configure_sets(Update, crate::base_sprites::BaseSprites.in_set(BattleView))
         .configure_sets(Update, crate::camera::BattleCameraSet.in_set(BattleView))
         .configure_sets(Update, crate::battle_fx::BattleFx.in_set(BattleView))
+        .configure_sets(Update, crate::fx_sprites::FxSprites.in_set(BattleView))
         .add_systems(
             Update,
             (
@@ -109,6 +110,7 @@ pub fn add_battle_view(app: &mut App) {
     crate::base_sprites::add_base_sprites(app);
     crate::camera::add_battle_camera(app);
     crate::battle_fx::add_battle_fx(app);
+    crate::fx_sprites::add_fx_sprites(app);
 }
 
 /// Set the initial zoom when entering or leaving a battle, then leave the

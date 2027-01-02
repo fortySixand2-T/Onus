@@ -330,7 +330,7 @@ the game can tint it.
 | `fx_explosion` | 256 | building destroyed |
 | `fx_dust` | 64 | heavy feet, building placed |
 
-`fx_nemesis` matters most. A Gizmos stand-in now renders `2X` counter bursts and craft attacks (`src/battle_fx.rs`, F-103/F-105); baking `fx_nemesis` and the rest of the `fx_*` sheets upgrades those into full sprite effects.
+`fx_nemesis` matters most. **Done (2027-01-01, F-107):** all 10 single-row 8-frame RGBA FX sheets are generated in `assets/sprites/fx/` and driven by `src/fx_sprites.rs`, paired with the rising `2X` glyph, `0.08 s` white hit-flash, and General/HQ death camera shake (`src/battle_fx.rs`, `src/camera.rs`).
 
 ### 5.5 Interface and campaign
 
@@ -358,7 +358,7 @@ building placed, building destroyed, well captured, victory, defeat.
 
 Finish each step before the next. Each one leaves the game looking better than before.
 
-**Steps 1, 2, 3, 4, and 6 are complete** (171 shipped sheets; zero coloured squares remain — see `FINDINGS.md`, F-100 through F-106). **Next up:** Step 5 (Impact — baked `fx_*` sheets upgrading the `src/battle_fx.rs` Gizmos stand-in) and Step 7 (Polish — icons, portraits, crests, campaign map art, props, and sound).
+**Steps 1, 2, 3, 4, 5, and 6 are complete** (181 shipped sheets; zero coloured squares remain, and all 10 FX sheets + hit-flash + death shake are live — see `FINDINGS.md`, F-100 through F-107). **Next up:** Step 7 (Polish — icons, portraits, crests, campaign map art, props, and sound).
 
 | Step | Art | Game code | Done when |
 |---|---|---|---|
@@ -366,7 +366,7 @@ Finish each step before the next. Each one leaves the game looking better than b
 | **2. Ground it** | ~~Ashland tile~~ *(done, 2026-12-31, F-101)* | ~~ground, oval shadows, side-colour rings, draw order~~ *(done)* | things look like they stand on something |
 | **3. Army** | ~~Ripper, Bulwark, Sentinel, Ravager, Arclight, Worker~~ *(done, 2027-01-01, F-102/F-104)* | ~~numbering fix, team tint~~ *(done, F-102)*, wrecks *(done)*, ~~Worker gather clip~~ *(done, F-104)* | you can name every unit at normal zoom |
 | **4. Base** | ~~HQ, Foundry, Gene-Vats, Spire, Alloy, ley-well~~ *(done, 2027-01-01, F-106)* | ~~damage and work states~~ *(done, `src/base_sprites.rs`)* | no coloured squares remain |
-| **5. Impact** *(next)* | effects, `fx_nemesis` first | Gizmos stand-in done (`src/battle_fx.rs`, F-103/F-105); baked sheet player next | you can see who is countering whom |
+| **5. Impact** | ~~effects, `fx_nemesis` first~~ *(done, 2027-01-01, F-107)* | ~~baked sheet player (`src/fx_sprites.rs`), hit-flash, death shake~~ *(done)* | you can see who is countering whom |
 | **6. Commanders** | ~~other five Generals~~ *(done, 2026-12-31, F-100 S10)* | ~~rank layers, aura rings~~ *(done, F-100/F-103)* | all six nations playable with art |
 | **7. Polish** | icons, crests, props, campaign, sound | interface & audio (G4) | – |
 

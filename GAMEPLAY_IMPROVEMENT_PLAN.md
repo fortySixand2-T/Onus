@@ -1,6 +1,6 @@
 # Onus — Gameplay Improvement Plan
 
-> **Date:** 2027-01-01 · **Status:** Active — G1 core, G2 readability core & F-105 critic hardening **Done**; Art Steps 1–4 & 6 **Complete** (`171` sheets on `art4-base-resources`)  
+> **Date:** 2027-01-01 · **Status:** Active — G1 core, G2 VFX/hit-flash/shake & F-105 critic hardening **Done**; Art Steps 1–6 **Complete** (`181` sheets on `art5-fx-sheets`)  
 > **Scope:** Client UX, RTS controls, combat feel, tactical terrain, AI depth, and strategic balance across skirmish, showcase, and campaign modes.  
 > **Invariant:** `src/sim/` remains strictly render-free, 60 Hz fixed-timestep, and deterministic (`CLAUDE.md`). Stats and balance levers stay in `assets/data/*.ron`.
 
@@ -64,7 +64,7 @@ flowchart LR
 
 ### P1 — Milestone G2: Combat Feel, Readability & Counter-Pentagon Juice
 *Goal: Make every fight visually loud, readable at battle zoom, and unmistakably driven by the 2× counter-pentagon.*
-> **Status (2027-01-01, `gameplay1-controls-fx` / F-103 + F-105 + F-106):** Readability core shipped and critic-hardened (**Done**: zero-entity Gizmos layer in `src/battle_fx.rs`, killing-blow FX and untouched-building HP bars & first hit spark from `F-105`, and roof-scaled building HP bars for baked Step 4 structures from `F-106`). Remaining G2 items: baked sprite-sheet FX (`fx_*`), hit-flash/screen-shake, Synthesis triad indicator, deterministic soft unit separation & formations, and audio SFX.
+> **Status (2027-01-01, `F-103` + `F-105` + `F-106` + `F-107`):** Readability core, baked FX sheets, hit-flash, and death shake shipped (**Done**: `src/battle_fx.rs`, `src/fx_sprites.rs`, `assets/data/fx_sprites.ron`, 10 RGBA sheets in `assets/sprites/fx/`, `0.08 s` white hit-flash, zero-drift General/HQ `CameraShake`, building smoke/fire hazards, placement/stride dust). Remaining G2 items: Synthesis triad indicator, deterministic soft unit separation & formations, and audio SFX.
 
 1. **Floating HP Bars** *(client-only)* — **Done (`gameplay1-controls-fx`):** world-space HP bars above Generals, buildings, selected, and damaged units, segmented ticks for `max >= 160`, and gold aura buff pip (`src/battle_fx.rs`).
 2. **2× Nemesis Counter & Craft Combat VFX** *(client-only, driven from per-tick sim diffs)*
@@ -143,10 +143,9 @@ flowchart LR
 
 ## 5. Recommended Next Order of Execution
 
-1. **Done (`art1-ley-warden` → `art4-base-resources`, `F-100`–`F-102`, `F-104`, `F-106`):** Art Steps 1–4 & 6 — Ashland ground, all 6 Generals, all 6 Army/Worker units (with Worker gather/drill loop), all 4 Buildings, Alloy Deposit, and Ley-Well (`171` shipped sheets; zero colored squares remain).
-2. **Done (`gameplay1-controls-fx` + `F-105` on `art4-base-resources`, `F-103`, `F-105`):** **G1 core + G2 readability core + 13 critic fixes across 3 passes** (camera, faction-filtered selection, RTS orders, build ghost, showcase ergonomics, zero-entity Gizmos HP bars / `2X` Nemesis burst / craft attacks / aura rings / order decals, killing-blow FX, `SpawnSlot` used-world determinism, campaign sheet teardown).
-3. **Next — Art Step 5 & G1/G2 Gameplay Polish (Recommended Immediate Track):**
-   - **Art Step 5 (Baked FX Sheets):** bake `fx_nemesis` first, then `fx_beam`, `fx_muzzle`, `fx_slash`, `fx_slam`, `fx_hit`, `fx_smoke`, `fx_fire`, `fx_explosion`, `fx_dust` to upgrade the `src/battle_fx.rs` Gizmos stand-in, plus `0.08 s` white hit-flash and General/HQ death shake.
+1. **Done (`art1-ley-warden` → `art5-fx-sheets`, `F-100`–`F-102`, `F-104`, `F-106`, `F-107`):** Art Steps 1–6 — Ashland ground, all 6 Generals, all 6 Army/Worker units (with Worker gather/drill loop), all 4 Buildings, Alloy Deposit, Ley-Well, and all 10 combat/environment FX sheets + `0.08 s` white hit-flash + General/HQ death shake (`181` shipped sheets; zero colored squares remain).
+2. **Done (`gameplay1-controls-fx` + `F-105` on `art4-base-resources`, `F-103`, `F-105`):** **G1 core + G2 readability core + 13 critic fixes across 3 passes** (camera, faction-filtered selection, RTS orders, build ghost, showcase ergonomics, HP bars / `2X` Nemesis burst / craft attacks / aura rings / order decals, killing-blow FX, `SpawnSlot` used-world determinism, campaign sheet teardown).
+3. **Next — G1/G2 Gameplay Polish (Recommended Immediate Track):**
    - **Audio Feedback (`src/audio.rs`, handover §5.6):** selection/order acks, craft weapon SFX, distinct `2×` Nemesis crunch, building destruction boom, ley-well capture chime, victory/defeat stings.
    - **G1 Tail Controls:** clickable bottom-right **minimap**, `H` Hold Position, `Shift`-queued orders, building rally points, optional edge scroll, closer showcase opening spacing (~4 s contact).
    - **Deterministic Soft Unit Separation & Formations** *(dedicated versioned sim milestone with critic audit & golden re-pin)*: formation grid offsets on group moves + `SpatialGrid` soft push-apart.

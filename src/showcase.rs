@@ -196,6 +196,8 @@ fn restart_showcase(world: &mut World) {
     crate::unit_sprites::clear(world);
     crate::base_sprites::clear(world);
     crate::battle_fx::clear(world);
+    crate::fx_sprites::clear(world);
+    crate::camera::clear_shake(world);
     crate::client::reset_battle_input(world);
     world.remove_resource::<BattleState>();
     world.remove_resource::<crate::sim::battle::AuraField>();

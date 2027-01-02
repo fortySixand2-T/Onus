@@ -1,6 +1,6 @@
 # Onus: developing 3D units
 
-2026-12-31 · Companion to [the art handover](onus_art_handover.md) *(Updated 2027-01-01 through Step 4 / F-106)*
+2026-12-31 · Companion to [the art handover](onus_art_handover.md) *(Updated 2027-01-01 through Step 5 / F-107)*
 
 ## The approach: model in 3D, play in 2D
 
@@ -156,12 +156,12 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 
 ## What to build next
 
-Steps 1, 2, 3, 4, and 6 are complete (**171 shipped sheets**; zero coloured squares remain on the battlefield — see `FINDINGS.md`, F-100 through F-106). Next up are **Step 5 (Effects)** and **Step 7 (Polish & Interface)**.
+Steps 1, 2, 3, 4, 5, and 6 are complete (**181 shipped sheets**; zero coloured squares remain, and all 10 combat/environment FX sheets, hit-flash, and death shake are live — see `FINDINGS.md`, F-100 through F-107). Next up is **Step 7 (Polish & Interface)**.
 
 1. ~~**Ground:**~~ **Done (2026-12-31, F-101):** seamless `512 × 512` Ashland tile (`assets/sprites/ground/ashland.png`), placeholder oval shadows, foreshortened `SIDE_COLORS` rings, and unified Y-sorting (`src/ground.rs`).
 2. ~~**Army:**~~ **Done (2027-01-01, F-102, F-104):** all 6 ordinary units (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker`) animated, baked (`256 px`, `base` + `_team`), and wired with Worker gather/drill looping.
 3. ~~**Base:**~~ **Done (2027-01-01, F-106):** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well (`50` single-row sheets, `src/base_sprites.rs`).
-4. **Effects (Step 5 — next):** upgrade the zero-entity Gizmos stand-in in `src/battle_fx.rs` (F-103, F-105) with baked single-row RGBA FX sheets (`fx_nemesis` first, then `fx_beam`, `fx_muzzle`, `fx_slash`, `fx_slam`, `fx_hit`, `fx_smoke`, `fx_fire`, `fx_explosion`, `fx_dust`), plus hit-flash and General/HQ death shake.
+4. ~~**Effects (Step 5):**~~ **Done (2027-01-01, F-107):** 10 single-row 8-frame RGBA FX sheets (`fx_nemesis`, `fx_beam`, `fx_muzzle`, `fx_slash`, `fx_slam`, `fx_hit`, `fx_smoke`, `fx_fire`, `fx_explosion`, `fx_dust`), `src/fx_sprites.rs`, `0.08 s` white hit-flash, and zero-drift General/HQ death shake.
 5. ~~**The other five Generals.**~~ **Done (2026-12-31, F-100 S10):** all 6 Generals are animated, baked (`384 px`), and wired in `unit_sprites.ron`.
 6. **Polish & Interface (Step 7):** unit/building/resource icons, General portraits, nation crests, city markers, campaign map background, low scenery props, and audio SFX (`onus_art_handover.md` §5.5–5.6).
 

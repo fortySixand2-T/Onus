@@ -89,6 +89,8 @@ pub enum FxEventKind {
     HitSpark { pos: Vec2 },
     NemesisCrit { pos: Vec2 },
     DeathBurst { pos: Vec2, color: Color },
+    BuildingExplosion { pos: Vec2 },
+    Dust { pos: Vec2, scale: f32 },
 }
 
 #[derive(Debug, Clone)]
@@ -105,9 +107,36 @@ pub struct CombatFxState {
     pub attackers: BTreeMap<Entity, (u32, Option<Entity>)>,
     pub seen: BTreeMap<Entity, Seen>,
     pub events: Vec<FxEvent>,
+    /// Events queued for `fx_sprites` to turn into baked RGBA sprites (leaves `events` intact).
+    pub pending_sprites: Vec<FxEvent>,
 }
 
-/// Clear all transient FX and order decals (on showcase restart or battle end).
+impl CombatFxState {
+    fn push_event(&mut self, ev: FxEvent, cap: usize) {
+        if self.events.len() < cap {
+            self.events.push(ev.clone());
+        }
+        if self.pending_sprites.len() < 160 {
+            self.pending_sprites.push(ev);
+        }
+    }
+}
+
+/// Short white hit-flash timers (`0.08 s` default) applied to dressed sprites.
+#[derive(Resource, Default, Debug)]
+pub struct HitFlashes {
+    pub timers: BTreeMap<Entity, f32>,
+}
+
+impl HitFlashes {
+    pub fn trigger(&mut self, entity: Entity, secs: f32) {
+        if secs > 0.0 {
+            self.timers.insert(entity, secs);
+        }
+    }
+}
+
+/// Clear all transient FX, hit-flashes, camera shake, and order decals.
 pub fn clear(world: &mut World) {
     if let Some(mut fx) = world.get_resource_mut::<CombatFxState>() {
         *fx = CombatFxState::default();
@@ -115,6 +144,10 @@ pub fn clear(world: &mut World) {
     if let Some(mut fb) = world.get_resource_mut::<OrderFeedback>() {
         fb.decals.clear();
     }
+    if let Some(mut fl) = world.get_resource_mut::<HitFlashes>() {
+        fl.timers.clear();
+    }
+    crate::camera::clear_shake(world);
 }
 
 /// System set for battle FX so campaign can gate it inside `BattleView`.
@@ -125,11 +158,15 @@ pub struct BattleFx;
 pub fn add_battle_fx(app: &mut App) {
     app.init_resource::<OrderFeedback>()
         .init_resource::<CombatFxState>()
+        .init_resource::<HitFlashes>()
         .add_systems(
             Update,
             (
                 detect_combat_fx,
                 tick_and_draw_battle_fx,
+                apply_hit_flashes
+                    .after(crate::unit_sprites::UnitSprites)
+                    .after(crate::base_sprites::BaseSprites),
                 draw_health_bars,
                 draw_aura_rings,
                 draw_order_lines_and_cursor,
@@ -191,15 +228,16 @@ fn push_attack_fx(fx: &mut CombatFxState, content: &Content, atk_idx: usize, fro
             0.28,
         ),
     };
-    if fx.events.len() < 160 {
-        fx.events.push(FxEvent { kind, age: 0.0, duration: dur });
-    }
-    if is_nemesis && fx.events.len() < 160 {
-        fx.events.push(FxEvent {
-            kind: FxEventKind::NemesisCrit { pos: to },
-            age: 0.0,
-            duration: 0.55,
-        });
+    fx.push_event(FxEvent { kind, age: 0.0, duration: dur }, 160);
+    if is_nemesis {
+        fx.push_event(
+            FxEvent {
+                kind: FxEventKind::NemesisCrit { pos: to },
+                age: 0.0,
+                duration: 0.55,
+            },
+            160,
+        );
     }
 }
 
@@ -214,17 +252,32 @@ pub struct Seen {
     /// sim gives their HP then.
     hp: Option<(u32, u32)>,
     id: Option<SimId>,
+    is_general: bool,
+    is_building: bool,
+    is_hq: bool,
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn detect_combat_fx(
     sim: Res<MatchState>,
     content: Res<Content>,
     battle: Option<Res<BattleState>>,
+    fx_art: Option<Res<crate::fx_sprites::FxArt>>,
     mut fx: ResMut<CombatFxState>,
+    mut flashes: ResMut<HitFlashes>,
+    mut shake: Option<ResMut<crate::camera::CameraShake>>,
     attackers: Query<(Entity, &Position, &UnitDefIdx, &Faction, Option<&AttackCooldown>, Option<&Target>)>,
     field: Query<
-        (Entity, &Position, &Faction, Option<&UnitDefIdx>, Option<&Health>, Option<&SimId>),
+        (
+            Entity,
+            &Position,
+            &Faction,
+            Option<&UnitDefIdx>,
+            Option<&Health>,
+            Option<&SimId>,
+            Has<General>,
+            Option<&Building>,
+        ),
         Or<(With<UnitDefIdx>, With<Building>)>,
     >,
 ) {
@@ -235,20 +288,32 @@ fn detect_combat_fx(
     let one_tick = fx.last_tick.is_some_and(|t| t.checked_add(1) == Some(tick));
     fx.last_tick = Some(tick);
 
+    let hq_def = content.building_index("hq");
     let now: BTreeMap<Entity, Seen> = field
         .iter()
-        .map(|(e, pos, faction, unit, hp, id)| {
+        .map(|(e, pos, faction, unit, hp, id, is_general, building)| {
             let seen = Seen {
                 pos: pos.0,
                 unit: unit.map(|u| u.0),
                 faction: *faction,
                 hp: hp.map(|h| (h.current, h.max)),
                 id: id.copied(),
+                is_general,
+                is_building: building.is_some(),
+                is_hq: building.is_some_and(|b| Some(b.def) == hq_def),
             };
             (e, seen)
         })
         .collect();
     let before = std::mem::take(&mut fx.seen);
+    let flash_secs = fx_art.as_deref().map_or(0.08, |a| a.hit_flash_secs);
+    let gen_shake = fx_art
+        .as_deref()
+        .map_or((9.0, 0.34), |a| (a.general_death_shake.amplitude, a.general_death_shake.duration));
+    let hq_shake = fx_art
+        .as_deref()
+        .map_or((14.0, 0.48), |a| (a.hq_death_shake.amplitude, a.hq_death_shake.duration));
+
     // What is gone died, unless that very unit got off the field.
     let escaped = |id: Option<SimId>| {
         battle
@@ -298,30 +363,88 @@ fn detect_combat_fx(
     fx.attackers = next;
 
     for (e, s) in &now {
-        let hit = match (before.get(e), s.hp) {
+        let prev = before.get(e);
+        let hit = match (prev, s.hp) {
             (Some(b), Some((hp, max))) => hp < b.hp.map_or(max, |(was, _)| was),
             _ => false,
         };
-        if hit && fx.events.len() < 180 {
-            fx.events.push(FxEvent {
-                kind: FxEventKind::HitSpark { pos: s.pos + Vec2::new(0.0, 10.0) },
-                age: 0.0,
-                duration: 0.12,
-            });
+        if hit {
+            flashes.trigger(*e, flash_secs);
+            fx.push_event(
+                FxEvent {
+                    kind: FxEventKind::HitSpark { pos: s.pos + Vec2::new(0.0, 10.0) },
+                    age: 0.0,
+                    duration: 0.12,
+                },
+                180,
+            );
+        }
+        // Newly placed building dust puff.
+        if !before.is_empty() && s.is_building && prev.is_none() {
+            fx.push_event(
+                FxEvent {
+                    kind: FxEventKind::Dust { pos: s.pos, scale: 1.45 },
+                    age: 0.0,
+                    duration: 0.50,
+                },
+                180,
+            );
+        }
+        // Heavy stride dust for Generals, Bulwarks, and Ravagers.
+        if let Some(b) = prev {
+            let is_heavy = s.is_general
+                || s.unit
+                    .and_then(|u| content.unit_def(u))
+                    .is_some_and(|d| matches!(d.id.as_str(), "bulwark" | "ravager"));
+            if is_heavy && s.pos.distance_squared(b.pos) > 0.25 {
+                let id_mix = s.id.map_or(0u32, |i| i.0 as u32).wrapping_mul(7);
+                if tick.wrapping_add(id_mix).is_multiple_of(20) {
+                    fx.push_event(
+                        FxEvent {
+                            kind: FxEventKind::Dust { pos: s.pos - Vec2::new(0.0, 6.0), scale: 0.65 },
+                            age: 0.0,
+                            duration: 0.50,
+                        },
+                        180,
+                    );
+                }
+            }
         }
     }
     for s in dead.values() {
-        if fx.events.len() < 180 {
+        if s.is_building {
+            fx.push_event(
+                FxEvent {
+                    kind: FxEventKind::BuildingExplosion { pos: s.pos },
+                    age: 0.0,
+                    duration: 0.58,
+                },
+                180,
+            );
+            if s.is_hq {
+                if let Some(sh) = shake.as_deref_mut() {
+                    sh.trigger(hq_shake.0, hq_shake.1);
+                }
+            }
+        } else {
             let color = if s.faction == PLAYER_FACTION {
                 Color::srgba(0.35, 0.72, 1.0, 0.85)
             } else {
                 Color::srgba(1.0, 0.42, 0.25, 0.85)
             };
-            fx.events.push(FxEvent {
-                kind: FxEventKind::DeathBurst { pos: s.pos, color },
-                age: 0.0,
-                duration: 0.30,
-            });
+            fx.push_event(
+                FxEvent {
+                    kind: FxEventKind::DeathBurst { pos: s.pos, color },
+                    age: 0.0,
+                    duration: 0.30,
+                },
+                180,
+            );
+            if s.is_general {
+                if let Some(sh) = shake.as_deref_mut() {
+                    sh.trigger(gen_shake.0, gen_shake.1);
+                }
+            }
         }
     }
     fx.seen = now;
@@ -357,6 +480,7 @@ fn draw_2x_glyph(gizmos: &mut Gizmos, origin: Vec2, scale: f32, color: Color) {
 
 fn tick_and_draw_battle_fx(
     time: Res<Time>,
+    fx_art: Option<Res<crate::fx_sprites::FxArt>>,
     mut fx: ResMut<CombatFxState>,
     mut feedback: ResMut<OrderFeedback>,
     mut gizmos: Gizmos,
@@ -366,67 +490,96 @@ fn tick_and_draw_battle_fx(
         ev.age += dt;
         ev.age < ev.duration
     });
+    let ready = |kind: crate::fx_sprites::FxKind| {
+        fx_art.as_deref().is_some_and(|a| a.is_ready(kind))
+    };
     for ev in &fx.events {
         let u = (ev.age / ev.duration).clamp(0.0, 1.0);
         let alpha = 1.0 - u;
         match ev.kind {
             FxEventKind::Beam { from, to, color } => {
-                let c = color.with_alpha(alpha);
-                let core = Color::srgba(1.0, 0.94, 1.0, alpha);
-                let perp = (to - from).normalize_or(Vec2::X).perp();
-                gizmos.line_2d(from, to, core);
-                gizmos.line_2d(from + perp * 2.0, to + perp * 2.0, c);
-                gizmos.line_2d(from - perp * 2.0, to - perp * 2.0, c);
-                gizmos.circle_2d(Isometry2d::from_translation(to), 6.0 + 10.0 * u, c);
+                if !ready(crate::fx_sprites::FxKind::Beam) {
+                    let c = color.with_alpha(alpha);
+                    let core = Color::srgba(1.0, 0.94, 1.0, alpha);
+                    let perp = (to - from).normalize_or(Vec2::X).perp();
+                    gizmos.line_2d(from, to, core);
+                    gizmos.line_2d(from + perp * 2.0, to + perp * 2.0, c);
+                    gizmos.line_2d(from - perp * 2.0, to - perp * 2.0, c);
+                    gizmos.circle_2d(Isometry2d::from_translation(to), 6.0 + 10.0 * u, c);
+                }
             }
             FxEventKind::Bolt { from, to, color } => {
+                // Keep flying tracer line even when fx_muzzle sprite is active.
                 let head = from.lerp(to, u);
                 let tail = from.lerp(to, (u - 0.35).max(0.0));
                 gizmos.line_2d(tail, head, color.with_alpha(alpha));
-                gizmos.circle_2d(Isometry2d::from_translation(from), 8.0 * (1.0 - u), color.with_alpha(alpha));
+                if !ready(crate::fx_sprites::FxKind::Muzzle) {
+                    gizmos.circle_2d(Isometry2d::from_translation(from), 8.0 * (1.0 - u), color.with_alpha(alpha));
+                }
             }
             FxEventKind::Slash { center, dir, color } => {
-                let c = color.with_alpha(alpha);
-                let base_ang = dir.to_angle();
-                let r = 20.0 + 10.0 * u;
-                let pts: Vec<Vec2> = (0..=8)
-                    .map(|k| {
-                        let a = base_ang + (-0.9 + 1.8 * k as f32 / 8.0);
-                        center + Vec2::from_angle(a) * r
-                    })
-                    .collect();
-                gizmos.linestrip_2d(pts, c);
+                if !ready(crate::fx_sprites::FxKind::Slash) {
+                    let c = color.with_alpha(alpha);
+                    let base_ang = dir.to_angle();
+                    let r = 20.0 + 10.0 * u;
+                    let pts: Vec<Vec2> = (0..=8)
+                        .map(|k| {
+                            let a = base_ang + (-0.9 + 1.8 * k as f32 / 8.0);
+                            center + Vec2::from_angle(a) * r
+                        })
+                        .collect();
+                    gizmos.linestrip_2d(pts, c);
+                }
             }
             FxEventKind::Slam { center, color } => {
-                let r = 10.0 + 36.0 * u;
-                gizmos.ellipse_2d(Isometry2d::from_translation(center), Vec2::new(r, r * 0.56), color.with_alpha(alpha));
+                if !ready(crate::fx_sprites::FxKind::Slam) {
+                    let r = 10.0 + 36.0 * u;
+                    gizmos.ellipse_2d(Isometry2d::from_translation(center), Vec2::new(r, r * 0.56), color.with_alpha(alpha));
+                }
             }
             FxEventKind::HitSpark { pos } => {
-                let c = Color::srgba(1.0, 0.98, 0.88, alpha);
-                let s = 7.0 + 8.0 * u;
-                gizmos.line_2d(pos + Vec2::new(-s, 0.0), pos + Vec2::new(s, 0.0), c);
-                gizmos.line_2d(pos + Vec2::new(0.0, -s), pos + Vec2::new(0.0, s), c);
+                if !ready(crate::fx_sprites::FxKind::Hit) {
+                    let c = Color::srgba(1.0, 0.98, 0.88, alpha);
+                    let s = 7.0 + 8.0 * u;
+                    gizmos.line_2d(pos + Vec2::new(-s, 0.0), pos + Vec2::new(s, 0.0), c);
+                    gizmos.line_2d(pos + Vec2::new(0.0, -s), pos + Vec2::new(0.0, s), c);
+                }
             }
             FxEventKind::NemesisCrit { pos } => {
                 let gold = Color::srgba(1.0, 0.86, 0.22, alpha);
-                let white = Color::srgba(1.0, 1.0, 0.95, alpha);
-                let r = 14.0 + 28.0 * u;
-                // Expanding counter diamond + rays
-                let d = [
-                    pos + Vec2::new(0.0, r),
-                    pos + Vec2::new(r * 0.85, 0.0),
-                    pos + Vec2::new(0.0, -r),
-                    pos + Vec2::new(-r * 0.85, 0.0),
-                    pos + Vec2::new(0.0, r),
-                ];
-                gizmos.linestrip_2d(d, gold);
-                gizmos.circle_2d(Isometry2d::from_translation(pos), r * 0.62, white);
-                // Rising "2X" callout
+                if !ready(crate::fx_sprites::FxKind::Nemesis) {
+                    let white = Color::srgba(1.0, 1.0, 0.95, alpha);
+                    let r = 14.0 + 28.0 * u;
+                    let d = [
+                        pos + Vec2::new(0.0, r),
+                        pos + Vec2::new(r * 0.85, 0.0),
+                        pos + Vec2::new(0.0, -r),
+                        pos + Vec2::new(-r * 0.85, 0.0),
+                        pos + Vec2::new(0.0, r),
+                    ];
+                    gizmos.linestrip_2d(d, gold);
+                    gizmos.circle_2d(Isometry2d::from_translation(pos), r * 0.62, white);
+                }
+                // Always keep crisp rising "2X" callout over the golden starburst.
                 draw_2x_glyph(&mut gizmos, pos + Vec2::new(0.0, 28.0 + 26.0 * u), 9.0, gold);
             }
             FxEventKind::DeathBurst { pos, color } => {
-                let r = 12.0 + 34.0 * u;
-                gizmos.ellipse_2d(Isometry2d::from_translation(pos), Vec2::new(r, r * 0.56), color.with_alpha(alpha));
+                if !ready(crate::fx_sprites::FxKind::Hit) {
+                    let r = 12.0 + 34.0 * u;
+                    gizmos.ellipse_2d(Isometry2d::from_translation(pos), Vec2::new(r, r * 0.56), color.with_alpha(alpha));
+                }
+            }
+            FxEventKind::BuildingExplosion { pos } => {
+                if !ready(crate::fx_sprites::FxKind::Explosion) {
+                    let r = 20.0 + 78.0 * u;
+                    let orange = Color::srgba(1.0, 0.52, 0.12, alpha);
+                    let white = Color::srgba(1.0, 0.95, 0.72, alpha);
+                    gizmos.ellipse_2d(Isometry2d::from_translation(pos), Vec2::new(r, r * 0.56), orange);
+                    gizmos.circle_2d(Isometry2d::from_translation(pos + Vec2::new(0.0, 14.0)), r * 0.45, white);
+                }
+            }
+            FxEventKind::Dust { .. } => {
+                // Purely sprite-sheet ambiance (no Gizmos clutter when unloaded).
             }
         }
     }
@@ -456,6 +609,101 @@ fn tick_and_draw_battle_fx(
             gizmos.line_2d(d.pos + Vec2::new(-s, 0.0), d.pos + Vec2::new(s, 0.0), color);
             gizmos.line_2d(d.pos + Vec2::new(0.0, -s), d.pos + Vec2::new(0.0, s), color);
         }
+    }
+}
+
+// ---- white hit-flash on dressed sprites ------------------------------------
+
+#[allow(clippy::type_complexity)]
+fn apply_hit_flashes(
+    time: Res<Time>,
+    fx_art: Option<Res<crate::fx_sprites::FxArt>>,
+    mut flashes: ResMut<HitFlashes>,
+    mut parents: Query<
+        (
+            &mut Sprite,
+            Option<&crate::unit_sprites::UnitAnim>,
+            Option<&crate::base_sprites::BuildingAnim>,
+            Option<&Children>,
+        ),
+        (
+            Or<(
+                With<crate::unit_sprites::UnitAnim>,
+                With<crate::base_sprites::BuildingAnim>,
+            )>,
+            Without<crate::unit_sprites::RankLayer>,
+            Without<crate::unit_sprites::TeamLayer>,
+            Without<crate::base_sprites::BaseTeamLayer>,
+        ),
+    >,
+    mut child_sprites: Query<
+        (
+            &mut Sprite,
+            Has<crate::unit_sprites::RankLayer>,
+            Has<crate::unit_sprites::TeamLayer>,
+            Has<crate::base_sprites::BaseTeamLayer>,
+        ),
+        (
+            Or<(
+                With<crate::unit_sprites::RankLayer>,
+                With<crate::unit_sprites::TeamLayer>,
+                With<crate::base_sprites::BaseTeamLayer>,
+            )>,
+            Without<crate::unit_sprites::UnitAnim>,
+            Without<crate::base_sprites::BuildingAnim>,
+        ),
+    >,
+) {
+    if flashes.timers.is_empty() {
+        return;
+    }
+    let dt = time.delta_secs();
+    let max_secs = fx_art.as_deref().map_or(0.08, |a| a.hit_flash_secs).max(1e-4);
+    let mut done = Vec::new();
+    for (&e, rem) in &mut flashes.timers {
+        *rem -= dt;
+        let active = *rem > 0.0;
+        let m = if active { 1.0 + 3.0 * (*rem / max_secs).clamp(0.0, 1.0) } else { 1.0 };
+        if let Ok((mut sprite, u_anim, b_anim, children)) = parents.get_mut(e) {
+            let dressed = u_anim.is_some() || b_anim.is_some();
+            if dressed {
+                sprite.color = if active {
+                    Color::linear_rgb(m, m, m)
+                } else {
+                    Color::WHITE
+                };
+                let team_col = u_anim
+                    .and_then(|a| a.team_color)
+                    .or_else(|| b_anim.map(|b| b.team_color));
+                for child in children.into_iter().flatten() {
+                    if let Ok((mut cs, is_rank, is_team, is_base_team)) = child_sprites.get_mut(*child) {
+                        if is_rank {
+                            cs.color = if active {
+                                Color::linear_rgb(m, m, m)
+                            } else {
+                                Color::WHITE
+                            };
+                        } else if is_team || is_base_team {
+                            let base = team_col.unwrap_or(Color::WHITE).to_linear();
+                            cs.color = if active {
+                                Color::linear_rgb(base.red * m, base.green * m, base.blue * m)
+                            } else {
+                                team_col.unwrap_or(Color::WHITE)
+                            };
+                        }
+                    }
+                }
+            }
+        } else {
+            done.push(e);
+            continue;
+        }
+        if !active {
+            done.push(e);
+        }
+    }
+    for e in done {
+        flashes.timers.remove(&e);
     }
 }
 
@@ -668,6 +916,7 @@ mod tests {
             .init_resource::<MatchState>()
             .init_resource::<CombatFxState>()
             .init_resource::<OrderFeedback>()
+            .init_resource::<HitFlashes>()
             .add_systems(Update, (crate::sim::victory::match_end, detect_combat_fx).chain());
 
         let prey = app

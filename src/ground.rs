@@ -29,7 +29,9 @@ pub const GROUND_STRETCH: f32 = 0.5;
 pub const GROUND_Z: f32 = -10.0;
 pub const WELL_Z: f32 = -0.5;
 pub const LYING_Z: f32 = 0.30;
+pub const FX_GROUND_Z: f32 = 0.45;
 pub const STANDING_Z: f32 = 0.75;
+pub const FX_Z: f32 = 1.20;
 const SHADOW_OFFSET_Z: f32 = -1e-5;
 
 /// Lower on the screen is nearer, so it is drawn in front.
@@ -269,7 +271,9 @@ mod tests {
         const {
             assert!(GROUND_Z < WELL_Z);
             assert!(WELL_Z < LYING_Z);
-            assert!(LYING_Z < STANDING_Z - 0.2);
+            assert!(LYING_Z < FX_GROUND_Z);
+            assert!(FX_GROUND_Z < STANDING_Z - 0.2);
+            assert!(STANDING_Z + 0.2 < FX_Z);
         }
         assert!(depth(-100.0, STANDING_Z) > depth(100.0, STANDING_Z));
         assert!(depth(-50.0, STANDING_Z) > depth(0.0, LYING_Z));

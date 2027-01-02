@@ -8612,3 +8612,39 @@ workers keep gathering; a building that has never been hit shows its HP bar and 
 `net::PROTOCOL_VERSION` is 2, as an older build cannot read `AttackTarget` or `Stop`. `LOG_FORMAT_VERSION`
 stays 2, on the rule written at its definition (a new variant misreads no old log).
 Left: attack effects are chosen by unit id in `battle_fx.rs`; a new unit gets the slam until it is listed.
+
+---
+
+## F-107 — Art Step 5 Complete: 10 Baked FX Sprite Sheets, White Hit-Flash & Death Shake (`art5-fx-sheets`, 2027-01-01)
+
+**Scope:** Item 1a — Art Step 5 (`assets/art/design/onus_art_handover.md` §5.4) plus `0.08 s` white hit-flash and zero-drift General/HQ death camera shake. **100% client-only** (zero `src/sim/` edits, zero golden replay drift).
+
+**1. Deterministic FX sheet generator (`assets/art/fx/generate_fx.py`, Blender NumPy 2.3.4).**
+- Generates **10 single-row 8-frame RGBA PNG sheets** in `assets/sprites/fx/` (bringing total shipped sheets from `171` to **`181`**):
+  - `fx_nemesis.png` (`2048×256`, `256 px`, margin `21 px`): white-gold `2×` counter starburst + jagged ring + shattering shards/embers.
+  - `fx_beam.png` (`1024×128`, `128 px`, `wrap_diff = 0.74`): horizontally X-periodic tintable energy ribbon with traveling lightning arcs.
+  - `fx_muzzle.png` (`1024×128`, `128 px`, margin `12 px`): tintable `+X` 3-prong directional muzzle flash + side vents + smoke puff.
+  - `fx_slash.png` (`2048×256`, `256 px`, margin `12 px`): tintable `140°` crescent cleave arc + tapered speed streak + sparks.
+  - `fx_slam.png` (`2048×256`, `256 px`, margin `21 px`): tintable foreshortened `55°` shockwave ring + crack rays + debris.
+  - `fx_hit.png` (`1024×128`, `128 px`, margin `7 px`): crisp kinetic diamond flash + asymmetric radial sparks.
+  - `fx_smoke.png` (`1024×128`, `128 px`, margin `22 px`): seamless 8-frame looping billowing charcoal smoke.
+  - `fx_fire.png` (`1024×128`, `128 px`, margin `15 px`): seamless 8-frame looping amber-crimson flames + sparks.
+  - `fx_explosion.png` (`4096×512`, `512 px`, margin `38 px`): building destruction blast, unified churning fireball, ground shock ring, debris & embers.
+  - `fx_dust.png` (`1024×128`, `128 px`, margin `10 px`): foreshortened `55°` radial ash dust ring.
+- All non-tiling sheets verified `margin >= 7 px`, all frames non-empty (`min_px >= 104`), and visually inspected on dark Ashland contact sheets (`onus_art5_fx_sheets.md`).
+
+**2. Baked FX sprite player & combat juice (`src/fx_sprites.rs`, `assets/data/fx_sprites.ron`, `src/battle_fx.rs`, `src/camera.rs`, `src/ground.rs`).**
+- Added Z-layers `FX_GROUND_Z = 0.45` and `FX_Z = 1.20` in `src/ground.rs`.
+- Lazy-loaded `FxArt` (`sprites/fx/<id>.png`), segmented `fx_beam` tiling along rays (`<= 16` segments, avoiding `SpriteImageMode::Tiled` + `Sprite.rect`), active one-shot cap (`<= 256`), and live `BuildingHazardFx` (`fx_smoke` when damaged, `fx_smoke` + `fx_fire` when critical, auto-removed on repair/death).
+- Preserved `CombatFxState::events` and existing `FxEventKind` variants intact (`critic_art_review_3.rs`); added `pending_sprites`, `BuildingExplosion`, and `Dust` (building placement + heavy stride dust for Generals/`bulwark`/`ravager`). Hybrid Gizmos fallback suppresses redundant shapes once `FxArt` is ready while keeping the rising `2X` glyph and `Bolt` tracer lines.
+- Added `HitFlashes` (`0.08 s` linear bright flash across dressed units/buildings + rank/team layers, clean `Color::WHITE` restore in `unit_sprites.rs::draw` and `apply_hit_flashes`).
+- Added zero-drift `CameraShake` in `src/camera.rs` (unapplied before `input::update_cursor` / `pan_and_zoom_camera`, applied in `PostUpdate` before `TransformSystems::Propagate`); triggered on General death (`9.0`, `0.34 s`) and HQ death (`14.0`, `0.48 s`).
+- Wired `fx_sprites::{clear, release_all}` and `camera::clear_shake` into `src/lib.rs`, `src/campaign_view.rs`, `src/campaign_client.rs`, and `src/showcase.rs`.
+
+**3. Verification (`art5-fx-sheets`).**
+- `cargo test --offline --lib`: **115/115 passed** (8 new `fx_sprites` tests including on-disk PNG dimensions/margins/wrap checks, spawning/despawning, hazard lifecycle, hit-flash restore, death shake, clear/release, and 1500-tick `StateHashLog` equality; plus `camera_shake_offsets_during_pulse_and_settles_with_zero_drift`).
+- Integration & critic suites: `critic_art_review` **10/10**, `critic_art_review_2` **1/1**, `critic_art_review_3` **5/5**, `critic_b2_ac4` **16/16** (zero golden drift), `critic_m4c` **40/40** (gather-claim guard clean), `g1_orders` **3/3**, `c6_live` **39/39**, `m5_replay` **66/66** — **all passed**.
+- `cargo clippy --offline --all-targets -- -D warnings`: **0 warnings**.
+- `cargo build --offline --bin onus`: succeeded.
+
+**Note:** Disk free space on `/System/Volumes/Data` dropped to `1.4 GiB` after compiling test binaries; consider pruning unused `target/debug/deps/` test binaries before building new targets.
