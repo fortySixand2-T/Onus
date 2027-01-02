@@ -1,6 +1,6 @@
 # Onus — Gameplay Improvement Plan
 
-> **Date:** 2026-12-31 · **Status:** Active — G1 core & G2 readability core **Done** on branch `gameplay1-controls-fx` (F-103)  
+> **Date:** 2027-01-01 · **Status:** Active — G1 core, G2 readability core & F-105 critic hardening **Done**; Art Steps 1–4 & 6 **Complete** (`171` sheets on `art4-base-resources`)  
 > **Scope:** Client UX, RTS controls, combat feel, tactical terrain, AI depth, and strategic balance across skirmish, showcase, and campaign modes.  
 > **Invariant:** `src/sim/` remains strictly render-free, 60 Hz fixed-timestep, and deterministic (`CLAUDE.md`). Stats and balance levers stay in `assets/data/*.ron`.
 
@@ -8,7 +8,7 @@
 
 ## 1. Executive Diagnosis — Why Gameplay Currently Feels Flat
 
-The simulation core of Onus is rock-solid (deterministic replay, lockstep, counter-pentagon math, nations, three-resource economy, campaign conquest, diplomacy), **but the playable experience is still wired like an M1 technical prototype**:
+The simulation core of Onus is rock-solid (deterministic replay, lockstep, counter-pentagon math, nations, three-resource economy, campaign conquest, diplomacy), **but the playable experience is still wired like an M1 technical prototype** *(the table below records the pre-G1 baseline before `F-103`/`F-105`/`F-106`; live completion is tracked in §3 and §5)*:
 
 | Area | Current Gap (Observed in Code) | Player Impact |
 |---|---|---|
@@ -41,7 +41,7 @@ flowchart LR
 
 ### P0 — Milestone G1: Core RTS Controls, Camera & Responsiveness
 *Goal: Make Onus immediately feel like a crisp, responsive modern RTS.*
-> **Status (2026-12-31, `gameplay1-controls-fx` / F-103):** Core shipped (**Done**: `src/camera.rs`, `src/input.rs`, `src/client.rs`, `src/ui.rs`, `src/showcase.rs`, `src/sim/{mod,combat,battle,replay}.rs`). Remaining G1 items: minimap, `H` Hold Position, `Shift`-queued orders, building rally points.
+> **Status (2027-01-01, `gameplay1-controls-fx` / F-103 + `art4-base-resources` / F-105):** Core shipped and critic-hardened (**Done**: `src/camera.rs`, `src/input.rs`, `src/client.rs`, `src/ui.rs`, `src/showcase.rs`, `src/sim/{mod,combat,battle,replay}.rs`, `src/net.rs` protocol v2). `F-105` added virtual-clock `0.5×`/`1×`/`2×` speed, safe `R` with zoom/input reset, Ctrl/Cmd guards, real-time camera drag & click timers, workers excluded from attack orders, `SpawnSlot` used-world determinism, and campaign sheet teardown. Remaining G1 items: minimap, `H` Hold Position, `Shift`-queued orders, building rally points, optional edge scroll, double-click viewport filter, closer showcase spacing.
 
 1. **Skirmish & Battle Camera Controller** *(client-only, zero golden impact)*
    - **Done (`gameplay1-controls-fx`):** Arrow-key panning (scaled by zoom), middle-mouse drag, scroll-wheel zoom (`Line` + macOS `Pixel`), `+`/`-` zoom, `Home` recenter on player General/HQ, clamped battlefield bounds (`src/camera.rs`), transition-only `frame_camera` in `src/campaign_view.rs`.
@@ -64,7 +64,7 @@ flowchart LR
 
 ### P1 — Milestone G2: Combat Feel, Readability & Counter-Pentagon Juice
 *Goal: Make every fight visually loud, readable at battle zoom, and unmistakably driven by the 2× counter-pentagon.*
-> **Status (2026-12-31, `gameplay1-controls-fx` / F-103):** Readability core shipped (**Done**: zero-entity Gizmos layer in `src/battle_fx.rs`). Remaining G2 items: sprite-sheet FX (`fx_*`), hit-flash/screen-shake, deterministic soft unit separation & formations, and audio.
+> **Status (2027-01-01, `gameplay1-controls-fx` / F-103 + F-105 + F-106):** Readability core shipped and critic-hardened (**Done**: zero-entity Gizmos layer in `src/battle_fx.rs`, killing-blow FX and untouched-building HP bars & first hit spark from `F-105`, and roof-scaled building HP bars for baked Step 4 structures from `F-106`). Remaining G2 items: baked sprite-sheet FX (`fx_*`), hit-flash/screen-shake, Synthesis triad indicator, deterministic soft unit separation & formations, and audio SFX.
 
 1. **Floating HP Bars** *(client-only)* — **Done (`gameplay1-controls-fx`):** world-space HP bars above Generals, buildings, selected, and damaged units, segmented ticks for `max >= 160`, and gold aura buff pip (`src/battle_fx.rs`).
 2. **2× Nemesis Counter & Craft Combat VFX** *(client-only, driven from per-tick sim diffs)*
@@ -143,7 +143,12 @@ flowchart LR
 
 ## 5. Recommended Next Order of Execution
 
-1. **Done (`art3-army`):** Step 3 art (`F-100 S6` fix + `_team` layer + `bulwark` & `ripper` sprites).
-2. **Done (`gameplay1-controls-fx` / F-103):** **G1 core + G2 readability core** (camera pan/zoom + showcase `R`/`Space`/`[`/`]` + faction-filtered selection + `A`-click `AttackMove` + right-click `AttackTarget` + `S` Stop + build ghost + `Ctrl+1..9` + `Q/W/E` + `.` idle worker + zero-entity Gizmos HP bars, `2X` Nemesis burst, craft attacks, aura rings, order decals).
-3. **Next:** continue remaining Step 3 unit art (`sentinel`, `ravager`, `arclight`, `worker`) **and/or** next gameplay slice (audio, soft unit separation & formations, minimap, `H` Hold / `Shift`-queues / rally points).
-4. Followed by **G3 terrain maps** and **G4 HUD + `F-091`/`F-096` balance closure**.
+1. **Done (`art1-ley-warden` → `art4-base-resources`, `F-100`–`F-102`, `F-104`, `F-106`):** Art Steps 1–4 & 6 — Ashland ground, all 6 Generals, all 6 Army/Worker units (with Worker gather/drill loop), all 4 Buildings, Alloy Deposit, and Ley-Well (`171` shipped sheets; zero colored squares remain).
+2. **Done (`gameplay1-controls-fx` + `F-105` on `art4-base-resources`, `F-103`, `F-105`):** **G1 core + G2 readability core + 13 critic fixes across 3 passes** (camera, faction-filtered selection, RTS orders, build ghost, showcase ergonomics, zero-entity Gizmos HP bars / `2X` Nemesis burst / craft attacks / aura rings / order decals, killing-blow FX, `SpawnSlot` used-world determinism, campaign sheet teardown).
+3. **Next — Art Step 5 & G1/G2 Gameplay Polish (Recommended Immediate Track):**
+   - **Art Step 5 (Baked FX Sheets):** bake `fx_nemesis` first, then `fx_beam`, `fx_muzzle`, `fx_slash`, `fx_slam`, `fx_hit`, `fx_smoke`, `fx_fire`, `fx_explosion`, `fx_dust` to upgrade the `src/battle_fx.rs` Gizmos stand-in, plus `0.08 s` white hit-flash and General/HQ death shake.
+   - **Audio Feedback (`src/audio.rs`, handover §5.6):** selection/order acks, craft weapon SFX, distinct `2×` Nemesis crunch, building destruction boom, ley-well capture chime, victory/defeat stings.
+   - **G1 Tail Controls:** clickable bottom-right **minimap**, `H` Hold Position, `Shift`-queued orders, building rally points, optional edge scroll, closer showcase opening spacing (~4 s contact).
+   - **Deterministic Soft Unit Separation & Formations** *(dedicated versioned sim milestone with critic audit & golden re-pin)*: formation grid offsets on group moves + `SpatialGrid` soft push-apart.
+4. **Following — G3 Tactical Depth & Active Agency:** activate M3 `TileGrid`/`FlowField` in 3–5 RON maps (*Ashland Ridge*, *Twin Crossings*, *Sunken Courtyard*; keeping *Flat Arena* for golden stability), General active signature abilities & stances, tactical battle AI (kiting, flanking, wounded-General pullback) + difficulty tiers, and *Blitz* skirmish preset.
+5. **Final — G4 Shell, Art Step 7 & Balance Closure:** visual top status bar + clickable Command Card (`F1` Counter-Pentagon sheet, Step 7 icons/portraits/crests/city markers/campaign map background), mouse-interactive campaign map + async AI battle resolution (`F-099 S16`), close `F-091` & `F-096`/`F-097` balance findings (`campaign.ron`, `diplomacy.ron`), and complete B5 human playtest sign-off.

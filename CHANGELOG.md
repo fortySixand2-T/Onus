@@ -1162,3 +1162,4 @@
 - [2027-01-01] Modified: src/sim/combat.rs — those tests removed
 - [2027-01-01] Modified: tests/critic_m4c.rs — the gather-claim guard admits battle_fx.rs and unit_sprites.rs as display-only readers, and checks that they stay display-only
 - [2027-01-01] Modified: src/showcase.rs, src/input.rs, src/sim/mod.rs — playback constants renamed, a test seeds its stockpile explicitly, GatherTarget doc names its display readers
+- [2027-01-01] Modified: GAMEPLAY_IMPROVEMENT_PLAN.md, assets/art/design/onus_3d_development.md, assets/art/design/onus_art_handover.md — refreshed art & gameplay next-steps roadmaps after Step 4 (F-106) and F-105 critic hardening (171 shipped sheets; next: Step 5 baked FX, audio, G1/G2 polish, G3 terrain, G4 shell/Step 7/balance)

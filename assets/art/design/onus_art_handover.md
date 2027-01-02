@@ -330,7 +330,7 @@ the game can tint it.
 | `fx_explosion` | 256 | building destroyed |
 | `fx_dust` | 64 | heavy feet, building placed |
 
-`fx_nemesis` matters most. Counters are the heart of the game, and right now nothing shows one.
+`fx_nemesis` matters most. A Gizmos stand-in now renders `2X` counter bursts and craft attacks (`src/battle_fx.rs`, F-103/F-105); baking `fx_nemesis` and the rest of the `fx_*` sheets upgrades those into full sprite effects.
 
 ### 5.5 Interface and campaign
 
@@ -358,21 +358,19 @@ building placed, building destroyed, well captured, victory, defeat.
 
 Finish each step before the next. Each one leaves the game looking better than before.
 
-**Step 1 is built** and waits for your look: `cargo run -- showcase` (Z switches between close-up and
-battle zoom). Decisions are in `FINDINGS.md`, F-100.
+**Steps 1, 2, 3, 4, and 6 are complete** (171 shipped sheets; zero coloured squares remain — see `FINDINGS.md`, F-100 through F-106). **Next up:** Step 5 (Impact — baked `fx_*` sheets upgrading the `src/battle_fx.rs` Gizmos stand-in) and Step 7 (Polish — icons, portraits, crests, campaign map art, props, and sound).
 
 | Step | Art | Game code | Done when |
 |---|---|---|---|
-| **1. Prove it** | Ley-Warden: `idle`, `move`, `attack`, `death` | bake script; sprite player with 8 directions | it glides, turns and attacks in a real match |
+| **1. Prove it** | ~~Ley-Warden: `idle`, `move`, `attack`, `death`~~ *(done, 2026-12-31, F-100)* | ~~bake script; sprite player with 8 directions~~ *(done)* | it glides, turns and attacks in a real match |
 | **2. Ground it** | ~~Ashland tile~~ *(done, 2026-12-31, F-101)* | ~~ground, oval shadows, side-colour rings, draw order~~ *(done)* | things look like they stand on something |
 | **3. Army** | ~~Ripper, Bulwark, Sentinel, Ravager, Arclight, Worker~~ *(done, 2027-01-01, F-102/F-104)* | ~~numbering fix, team tint~~ *(done, F-102)*, wrecks *(done)*, ~~Worker gather clip~~ *(done, F-104)* | you can name every unit at normal zoom |
 | **4. Base** | ~~HQ, Foundry, Gene-Vats, Spire, Alloy, ley-well~~ *(done, 2027-01-01, F-106)* | ~~damage and work states~~ *(done, `src/base_sprites.rs`)* | no coloured squares remain |
-| **5. Impact** | effects, `fx_nemesis` first | trigger effects | you can see who is countering whom |
-| **6. Commanders** | ~~other five Generals~~ *(done, 2026-12-31, F-100 S10)* | rank layers *(done)*, aura rings | all six nations playable with art |
-| **7. Polish** | icons, crests, props, campaign, sound | interface | – |
+| **5. Impact** *(next)* | effects, `fx_nemesis` first | Gizmos stand-in done (`src/battle_fx.rs`, F-103/F-105); baked sheet player next | you can see who is countering whom |
+| **6. Commanders** | ~~other five Generals~~ *(done, 2026-12-31, F-100 S10)* | ~~rank layers, aura rings~~ *(done, F-100/F-103)* | all six nations playable with art |
+| **7. Polish** | icons, crests, props, campaign, sound | interface & audio (G4) | – |
 
-**Stop after step 1 and judge it in the game** before modelling anything else. If the angle, scale or
-frame rate feels wrong, it's cheap to change then and expensive later.
+See `GAMEPLAY_IMPROVEMENT_PLAN.md` §5 for how Steps 5 and 7 pair with Gameplay milestones G2–G4.
 
 ---
 

@@ -1,6 +1,6 @@
 # Onus: developing 3D units
 
-2026-12-31 · Companion to [the art handover](onus_art_handover.md) *(Step 3 updated 2027-01-01)*
+2026-12-31 · Companion to [the art handover](onus_art_handover.md) *(Updated 2027-01-01 through Step 4 / F-106)*
 
 ## The approach: model in 3D, play in 2D
 
@@ -150,19 +150,20 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 - ~~**Trainable units need one fix first.**~~ **Resolved (2026-12-31, F-102):** `SpawnSlot` + `SimBatch` + `SimOrderKey` decouple same-tick `SimId` numbering and sim iteration order from ECS generations and client entity recycling (104/104 golden tests unchanged).
 - ~~**Team colour isn’t drawn yet.**~~ **Shipped (2026-12-31, F-102):** units with `team: true` in `unit_sprites.ron` load `_team` sheets tinted dynamically by `nations.ron` `accent` (falling back to `SIDE_COLORS`).
 - **A unit’s first strike has no wind-up**, because nothing in the game announces it.
-- **Coloured squares can overlap sprites** until every unit has art.
+- ~~**Coloured squares can overlap sprites** until every unit has art.~~ **Resolved (2027-01-01, F-104, F-106):** all 12 units/Generals and all 6 buildings & resource nodes ship with baked RGBA sprite sheets; zero coloured squares remain on the battlefield.
 - ~~**Buildings and resources aren’t supported yet.**~~ **Resolved (2027-01-01, F-106):** `src/base_sprites.rs` + `assets/data/base_sprites.ron` drive all 4 buildings (`idle`/`work`/`damaged`/`critical`/`ruin` + `_team`), Alloy deposits (`full`/`half`/`low`/`empty`), and ley-wells (`idle`/`held`/`contested` + tinted rune `_team`).
 - **A General is briefly a coloured square when a battle starts.** Sheets load only when a unit takes the field and are freed afterwards, because all 72 together would need 2.5 GiB of graphics memory (`FINDINGS.md`, F-100 S11).
 
 ## What to build next
 
-Judge the six Generals in battle before modelling anything else. Changing the angle, scale or frame rate now means rebaking 72 sheets, and every new unit adds more.
+Steps 1, 2, 3, 4, and 6 are complete (**171 shipped sheets**; zero coloured squares remain on the battlefield — see `FINDINGS.md`, F-100 through F-106). Next up are **Step 5 (Effects)** and **Step 7 (Polish & Interface)**.
 
 1. ~~**Ground:**~~ **Done (2026-12-31, F-101):** seamless `512 × 512` Ashland tile (`assets/sprites/ground/ashland.png`), placeholder oval shadows, foreshortened `SIDE_COLORS` rings, and unified Y-sorting (`src/ground.rs`).
 2. ~~**Army:**~~ **Done (2027-01-01, F-102, F-104):** all 6 ordinary units (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker`) animated, baked (`256 px`, `base` + `_team`), and wired with Worker gather/drill looping.
 3. ~~**Base:**~~ **Done (2027-01-01, F-106):** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well (`50` single-row sheets, `src/base_sprites.rs`).
-4. **Effects:** start with the 2× counter hit, which nothing on screen shows today.
+4. **Effects (Step 5 — next):** upgrade the zero-entity Gizmos stand-in in `src/battle_fx.rs` (F-103, F-105) with baked single-row RGBA FX sheets (`fx_nemesis` first, then `fx_beam`, `fx_muzzle`, `fx_slash`, `fx_slam`, `fx_hit`, `fx_smoke`, `fx_fire`, `fx_explosion`, `fx_dust`), plus hit-flash and General/HQ death shake.
 5. ~~**The other five Generals.**~~ **Done (2026-12-31, F-100 S10):** all 6 Generals are animated, baked (`384 px`), and wired in `unit_sprites.ron`.
+6. **Polish & Interface (Step 7):** unit/building/resource icons, General portraits, nation crests, city markers, campaign map background, low scenery props, and audio SFX (`onus_art_handover.md` §5.5–5.6).
 
 Concepts and image prompts for the buildings, resources, ground and effects are in `assets/art/design/onus_art_handover.md`.
 
@@ -171,6 +172,6 @@ Concepts and image prompts for the buildings, resources, ground and effects are 
 - [x] **Unit size:** keep the Ley-Warden at modelled scale, or draw it 1.5× larger?
 
   Decided (2026-12-31, F-100 S9): **1.5×** (`size: 144.0`, `shadow: (51.0, 27.0)`), rebaked at `2×` density (`80 px/m`, `384 px` cells, `filter_size: 1.4`) to stay crisp on Retina displays.
-- [ ] **Look:** are the camera angle, glow and animation speeds right?
+- [x] **Look:** are the camera angle, glow and animation speeds right?
 
-  Recommended: settle all three before the first ordinary unit, because every sheet shares them.
+  Settled across all 171 baked sheets (2027-01-01, F-100–F-106): 55° ortho at `80 px/m`, `filter_size: 1.4`, calibrated glow (42% baseline), `6`/`12`/`15`/`12` fps unit clips, `1.5×` unit/General draw scale, and `1.0×` base/resource draw scale.
