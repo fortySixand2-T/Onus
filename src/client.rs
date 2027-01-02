@@ -309,6 +309,22 @@ pub fn match_started(pick: Option<Res<NationPick>>) -> bool {
     pick.is_none_or(|p| p.phase == PickPhase::Playing)
 }
 
+/// Can an order still be given? Not before the match has started (the nation
+/// pick), nor once it is decided: the sim is not draining the queue then, so an
+/// order would wait for the first tick, or for ever.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct OrdersOpen<'w> {
+    state: Option<Res<'w, crate::sim::MatchState>>,
+    pick: Option<Res<'w, NationPick>>,
+}
+
+impl OrdersOpen<'_> {
+    pub fn get(&self) -> bool {
+        self.state.as_ref().is_none_or(|s| !s.is_over())
+            && self.pick.as_ref().is_none_or(|p| p.phase == PickPhase::Playing)
+    }
+}
+
 /// Run condition: Enter was pressed and the choice is waiting to be applied.
 pub fn nations_chosen(pick: Option<Res<NationPick>>) -> bool {
     pick.is_some_and(|p| p.phase == PickPhase::Chosen)
@@ -372,6 +388,29 @@ pub struct ControlGroups {
     pub last_time: f32,
 }
 
+impl ControlGroups {
+    /// Would recalling group `idx` at `now` (seconds) be the second of two taps?
+    pub fn is_second_tap(&self, idx: usize, now: f32) -> bool {
+        self.last_group == Some(idx) && (now - self.last_time) < 0.35
+    }
+}
+
 /// Round-robin cursor for `.` idle-worker cycling.
 #[derive(Resource, Default, Debug)]
 pub struct IdleWorkerCycle(pub usize);
+
+/// Forget what the player was in the middle of (an armed attack-move or build
+/// ghost, a drag, a click, control groups), when a battle is cleared: none of
+/// it may act on the next one.
+pub fn reset_battle_input(world: &mut World) {
+    fn reset<R: Resource<Mutability = bevy::ecs::component::Mutable> + Default>(world: &mut World) {
+        if let Some(mut r) = world.get_resource_mut::<R>() {
+            *r = R::default();
+        }
+    }
+    reset::<CommandMode>(world);
+    reset::<DragState>(world);
+    reset::<ClickTracker>(world);
+    reset::<ControlGroups>(world);
+    reset::<IdleWorkerCycle>(world);
+}

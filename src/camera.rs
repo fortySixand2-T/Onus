@@ -18,7 +18,10 @@ pub struct BattleCamera {
     pub max_scale: f32,
     pub bounds: Vec2,
     pub drag_anchor: Option<Vec2>,
-    /// True during any frame in which the player manually moved/zoomed the camera.
+    /// The player has moved or zoomed the camera, here or by a control group or
+    /// the idle-worker key. Stays set until a mode that steers the camera itself
+    /// (the showcase's follow) takes note and clears it, so it does not matter
+    /// which of the systems runs first.
     pub user_moved: bool,
 }
 
@@ -42,13 +45,19 @@ pub struct BattleCameraSet;
 
 /// Register the battle camera resource and controls on `app`.
 pub fn add_battle_camera(app: &mut App) {
-    app.init_resource::<BattleCamera>()
-        .add_systems(Update, pan_and_zoom_camera.in_set(BattleCameraSet));
+    // After the cursor: a drag measured with last frame's cursor point, which
+    // the camera has moved away from since, is applied twice (F-105).
+    app.init_resource::<BattleCamera>().add_systems(
+        Update,
+        pan_and_zoom_camera
+            .in_set(BattleCameraSet)
+            .after(crate::input::update_cursor),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn pan_and_zoom_camera(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
@@ -57,8 +66,9 @@ pub fn pan_and_zoom_camera(
     home_targets: Query<(&Position, &Faction, Has<General>, Has<Building>)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
-    let dt = time.delta_secs();
-    cam_cfg.user_moved = false;
+    // Real time, so the showcase's speed keys do not speed the camera up too;
+    // capped as the virtual clock caps it, so a hitch does not fling the view.
+    let dt = time.delta_secs().min(0.25);
 
     let mut pan_dir = Vec2::ZERO;
     if keys.pressed(KeyCode::ArrowLeft) {

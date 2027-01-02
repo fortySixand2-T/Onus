@@ -24,6 +24,16 @@ pub fn update_cursor(
         .and_then(|p| camera.viewport_to_world_2d(cam_tf, p).ok());
 }
 
+/// Ctrl (or Cmd) is held: a digit assigns a control group, and no key gives an order.
+fn ctrl_held(keys: &ButtonInput<KeyCode>) -> bool {
+    keys.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ])
+}
+
 fn is_friendly(faction: Option<&Faction>) -> bool {
     faction.is_none_or(|f| *f == PLAYER_FACTION)
 }
@@ -99,6 +109,21 @@ fn pick(
     best.map(|(e, k, d, f, b, _)| (e, k, d, f, b))
 }
 
+/// Those of `units` that can attack. An attack order takes a unit off its job,
+/// so a worker selected with the army is left to its gathering.
+fn armed(
+    units: &[Entity],
+    selectables: &Query<SelectableItem, With<Selectable>>,
+    content: Option<&Content>,
+) -> Vec<Entity> {
+    let can_attack = |e: &Entity| {
+        let def = selectables.get(*e).ok().and_then(|(_, _, _, def, ..)| def);
+        let def = def.zip(content).and_then(|(d, c)| c.unit_def(d.0));
+        def.is_none_or(|d| d.offense > 0)
+    };
+    units.iter().copied().filter(can_attack).collect()
+}
+
 fn pick_enemy(
     selectables: &Query<SelectableItem, With<Selectable>>,
     cursor: Vec2,
@@ -124,7 +149,9 @@ fn pick_enemy(
 pub fn selection(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
+    content: Option<Res<Content>>,
+    open: OrdersOpen,
     cursor: Res<CursorWorld>,
     mut drag: ResMut<DragState>,
     mut clicks: ResMut<ClickTracker>,
@@ -139,14 +166,17 @@ pub fn selection(
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 
-    if keys.just_pressed(KeyCode::Escape) {
+    // Selecting always works; a targeting mode, which gives an order on the next
+    // click, only while orders are taken.
+    let open = open.get();
+    if keys.just_pressed(KeyCode::Escape) || !open {
         if let Some(m) = mode.as_deref_mut() {
             m.attack_move = false;
             m.build_slot = None;
         }
     }
 
-    if keys.just_pressed(KeyCode::KeyA) {
+    if open && keys.just_pressed(KeyCode::KeyA) && !ctrl_held(&keys) && !drag_under_way(&mouse) {
         let has_friendly = selected_units.iter().any(|(_, f)| is_friendly(f));
         if has_friendly {
             if let Some(m) = mode.as_deref_mut() {
@@ -197,9 +227,11 @@ pub fn selection(
                 .map(|(e, _)| e)
                 .collect();
             if !units.is_empty() {
-                if let Some((target, tpos)) = pick_enemy(&selectables, cur, art.as_deref()) {
+                let fighters = armed(&units, &selectables, content.as_deref());
+                let enemy = pick_enemy(&selectables, cur, art.as_deref()).filter(|_| !fighters.is_empty());
+                if let Some((target, tpos)) = enemy {
                     queue.0.push_back(
-                        Order::AttackTarget { units, target }.issued_by(PLAYER_FACTION),
+                        Order::AttackTarget { units: fighters, target }.issued_by(PLAYER_FACTION),
                     );
                     if let Some(fb) = feedback.as_deref_mut() {
                         fb.push_attack_target(tpos);
@@ -284,6 +316,7 @@ pub fn selection(
 pub fn emit_commands(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    content: Option<Res<Content>>,
     cursor: Res<CursorWorld>,
     art: Option<Res<UnitArt>>,
     mut mode: Option<ResMut<CommandMode>>,
@@ -298,7 +331,7 @@ pub fn emit_commands(
         .map(|(e, _)| e)
         .collect();
 
-    if keys.just_pressed(KeyCode::KeyS) && !units.is_empty() {
+    if keys.just_pressed(KeyCode::KeyS) && !ctrl_held(&keys) && !units.is_empty() {
         queue
             .0
             .push_back(Order::Stop { units: units.clone() }.issued_by(PLAYER_FACTION));
@@ -325,11 +358,14 @@ pub fn emit_commands(
         return;
     }
 
-    // 1. Enemy unit or building under cursor → focus-fire (`Order::AttackTarget`).
-    if let Some((target, tpos)) = pick_enemy(&selectables, cur, art.as_deref()) {
+    // 1. Enemy unit or building under cursor → focus-fire (`Order::AttackTarget`),
+    // by those who can; with nobody armed it is a move, below.
+    let fighters = armed(&units, &selectables, content.as_deref());
+    let enemy = pick_enemy(&selectables, cur, art.as_deref()).filter(|_| !fighters.is_empty());
+    if let Some((target, tpos)) = enemy {
         queue
             .0
-            .push_back(Order::AttackTarget { units, target }.issued_by(PLAYER_FACTION));
+            .push_back(Order::AttackTarget { units: fighters, target }.issued_by(PLAYER_FACTION));
         if let Some(fb) = feedback.as_deref_mut() {
             fb.push_attack_target(tpos);
         }
@@ -372,16 +408,30 @@ pub fn emit_commands(
 
 /// Build/train hotkeys → build ghost mode (or instant `Order::Place` when
 /// `CommandMode` is absent in bare economy tests) and `Order::Train` on
-/// `Digit1..3` or `Q`/`W`/`E`.
+/// `Digit1..3` or `Q`/`W`/`E`. Nothing while Ctrl or Cmd is held: `Ctrl+1`
+/// assigns a control group.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_build_commands(
     keys: Res<ButtonInput<KeyCode>>,
     cursor: Res<CursorWorld>,
     content: Res<Content>,
     mut mode: Option<ResMut<CommandMode>>,
+    groups: Option<Res<ControlGroups>>,
+    time: Option<Res<Time<Real>>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
     selected_buildings: Query<(Entity, &Building, Option<&Faction>), With<Selected>>,
     mut queue: ResMut<CommandQueue>,
 ) {
+    if ctrl_held(&keys) {
+        return;
+    }
+    let mid_drag = mouse.is_some_and(|m| drag_under_way(&m));
+    // The second tap of a digit that has just recalled a group with a building
+    // in it centers the camera, and trains nothing.
+    let centers = |slot: usize| match (&groups, &time) {
+        (Some(g), Some(t)) => g.is_second_tap(slot, t.elapsed_secs()),
+        _ => false,
+    };
     let placeable = content
         .buildings
         .iter()
@@ -391,8 +441,10 @@ pub fn emit_build_commands(
     for (slot, building) in placeable.enumerate() {
         if PLACE_KEYS.get(slot).is_some_and(|k| keys.just_pressed(*k)) {
             if let Some(m) = mode.as_deref_mut() {
-                m.build_slot = Some(building);
-                m.attack_move = false;
+                if !mid_drag {
+                    m.build_slot = Some(building);
+                    m.attack_move = false;
+                }
             } else if let Some(cur) = cursor.0 {
                 queue.0.push_back(
                     Order::Place {
@@ -414,7 +466,7 @@ pub fn emit_build_commands(
             continue;
         };
         for (slot, unit_id) in def.produces.iter().enumerate() {
-            let pressed = TRAIN_KEYS.get(slot).is_some_and(|k| keys.just_pressed(*k))
+            let pressed = (TRAIN_KEYS.get(slot).is_some_and(|k| keys.just_pressed(*k)) && !centers(slot))
                 || TRAIN_ALT_KEYS.get(slot).is_some_and(|k| keys.just_pressed(*k));
             if pressed {
                 if let Some(unit) = content.unit_index(unit_id) {
@@ -443,28 +495,38 @@ const GROUP_KEYS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-/// Control groups (`Ctrl+1..9` assign, `1..9` recall when no building selected,
-/// double-tap centers camera) and `.` idle worker cycle (G1).
-#[allow(clippy::too_many_arguments)]
+/// The left button has been down since an earlier frame: its release ends that
+/// drag or click, and must not become the order of a mode armed meanwhile.
+fn drag_under_way(mouse: &ButtonInput<MouseButton>) -> bool {
+    mouse.pressed(MouseButton::Left) && !mouse.just_pressed(MouseButton::Left)
+}
+
+/// Control groups (`Ctrl+1..9` assign, `1..9` recall unless a
+/// selected building trains something with that digit, double-tap centers camera) and `.` idle worker cycle (G1).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn control_groups_and_idle(
     keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     content: Res<Content>,
     mut groups: Option<ResMut<ControlGroups>>,
     mut idle_cycle: Option<ResMut<IdleWorkerCycle>>,
     selected_q: Query<Entity, With<Selected>>,
-    selected_friendly_bldg: Query<Option<&Faction>, (With<Selected>, With<Building>)>,
+    selected_bldgs: Query<(&Building, Option<&Faction>), With<Selected>>,
     selected_friendly: Query<SelectedUnitItem, SelectedFriendlyFilter>,
     alive_pos: Query<&Position>,
-    idle_workers: Query<(Entity, &Position, &UnitDefIdx, Option<&Faction>), Without<GatherTarget>>,
+    idle_workers: Query<(Entity, &Position, &UnitDefIdx, Option<&Faction>), (Without<GatherTarget>, Without<MoveTarget>)>,
     mut cameras: Query<&mut Transform, With<Camera2d>>,
+    mut battle_camera: Option<ResMut<crate::camera::BattleCamera>>,
     mut commands: Commands,
 ) {
-    let ctrl = keys.pressed(KeyCode::ControlLeft)
-        || keys.pressed(KeyCode::ControlRight)
-        || keys.pressed(KeyCode::SuperLeft)
-        || keys.pressed(KeyCode::SuperRight);
-    let has_friendly_bldg = selected_friendly_bldg.iter().any(is_friendly);
+    let ctrl = ctrl_held(&keys);
+    // A digit that trains something in a selected building keeps doing that.
+    let trains = |slot: usize| {
+        slot < TRAIN_KEYS.len()
+            && selected_bldgs.iter().any(|(b, f)| {
+                is_friendly(f) && content.buildings.get(b.def).is_some_and(|d| d.produces.len() > slot)
+            })
+    };
 
     if let Some(groups) = groups.as_deref_mut() {
         for (idx, key) in GROUP_KEYS.iter().enumerate() {
@@ -479,8 +541,10 @@ pub fn control_groups_and_idle(
                     .collect();
                 continue;
             }
-            if has_friendly_bldg {
-                continue; // keep Digit1..3 free for building TRAIN_KEYS
+            let now = time.elapsed_secs();
+            let double = groups.is_second_tap(idx, now);
+            if !double && trains(idx) {
+                continue;
             }
             groups.groups[idx].retain(|e| alive_pos.get(*e).is_ok());
             if groups.groups[idx].is_empty() {
@@ -494,8 +558,6 @@ pub fn control_groups_and_idle(
                     sum += p.0;
                 }
             }
-            let now = time.elapsed_secs();
-            let double = groups.last_group == Some(idx) && (now - groups.last_time) < 0.35;
             groups.last_group = Some(idx);
             groups.last_time = now;
             if double {
@@ -503,6 +565,9 @@ pub fn control_groups_and_idle(
                 if let Ok(mut tf) = cameras.single_mut() {
                     tf.translation.x = c.x;
                     tf.translation.y = c.y;
+                    if let Some(cam) = battle_camera.as_deref_mut() {
+                        cam.user_moved = true;
+                    }
                 }
             }
         }
@@ -532,6 +597,9 @@ pub fn control_groups_and_idle(
             if let Ok(mut tf) = cameras.single_mut() {
                 tf.translation.x = pos.x;
                 tf.translation.y = pos.y;
+                if let Some(cam) = battle_camera.as_deref_mut() {
+                    cam.user_moved = true;
+                }
             }
         }
     }
@@ -732,5 +800,172 @@ mod tests {
             "groups[0]={:?}",
             app.world().resource::<ControlGroups>().groups[0]
         );
+    }
+
+    /// A-click and the build ghost order on a left click. Before the match has
+    /// started and after it is decided nothing drains the queue, so they are
+    /// off; selecting is not.
+    #[test]
+    fn a_click_orders_nothing_before_the_start_or_after_the_end() {
+        for (phase, over, queued) in [
+            (PickPhase::Picking, false, 0),
+            (PickPhase::Playing, false, 2),
+            (PickPhase::Playing, true, 0),
+        ] {
+            let mut app = test_app();
+            let mut pick = NationPick::for_content(app.world().resource::<Content>());
+            pick.phase = phase;
+            app.insert_resource(pick);
+            let state = if over { decided() } else { MatchState::default() };
+            app.insert_resource(state);
+            let mine = app
+                .world_mut()
+                .spawn((Position(Vec2::ZERO), UnitKind::Scout, UnitDefIdx(0), Faction::A, Selectable))
+                .id();
+            click_left(&mut app, Vec2::ZERO);
+            assert!(app.world().get::<Selected>(mine).is_some(), "selecting works: {phase:?}, over {over}");
+
+            // A, then a click on empty ground.
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyA);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyA);
+            keys.clear();
+            click_left(&mut app, Vec2::new(900.0, 900.0));
+            // A ghost already up, then a click.
+            app.world_mut().resource_mut::<CommandMode>().build_slot = Some(1);
+            click_left(&mut app, Vec2::new(900.0, 900.0));
+            let n = app.world().resource::<CommandQueue>().0.len();
+            assert_eq!(n, queued, "{phase:?}, over {over}");
+        }
+    }
+
+    fn decided() -> MatchState {
+        let mut state = MatchState::default();
+        state.conclude(Some(Faction::A));
+        state
+    }
+
+    /// Ctrl or Cmd with a key is the system's or a control group's, never an
+    /// order: not Stop, not attack-move.
+    #[test]
+    fn a_or_s_with_ctrl_or_cmd_orders_nothing() {
+        for (held, armed, queued) in [(None, true, 1), (Some(KeyCode::ControlLeft), false, 0), (Some(KeyCode::SuperLeft), false, 0)] {
+            let mut app = test_app();
+            app.world_mut().spawn((Position(Vec2::ZERO), UnitKind::Scout, UnitDefIdx(0), Faction::A, Selectable, Selected));
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            if let Some(k) = held {
+                keys.press(k);
+            }
+            keys.press(KeyCode::KeyA);
+            app.update();
+            assert_eq!(app.world().resource::<CommandMode>().attack_move, armed, "{held:?}+A");
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.press(KeyCode::KeyS);
+            app.update();
+            assert_eq!(app.world().resource::<CommandQueue>().0.len(), queued, "{held:?}+S");
+        }
+    }
+
+    /// `.` offers workers with nothing to do, not one on its way somewhere.
+    #[test]
+    fn the_idle_key_skips_a_walking_worker() {
+        let mut app = test_app();
+        let worker = app.world().resource::<Content>().unit_index("worker").unwrap();
+        let mut spawn = |x: f32| app.world_mut().spawn((Position(Vec2::new(x, 0.0)), UnitDefIdx(worker), Faction::A)).id();
+        let (walking, idle) = (spawn(0.0), spawn(50.0));
+        app.world_mut().entity_mut(walking).insert(MoveTarget(Vec2::X));
+        for _ in 0..2 {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Period);
+            keys.clear();
+            keys.press(KeyCode::Period);
+            app.update();
+            assert!(app.world().get::<Selected>(idle).is_some());
+            assert!(app.world().get::<Selected>(walking).is_none());
+        }
+    }
+
+    /// The second tap of a group with an HQ in it centers on it, and the HQ it
+    /// has just selected does not take the tap for a training order.
+    #[test]
+    fn double_tapping_a_group_with_a_building_trains_nothing() {
+        let mut app = test_app();
+        let hq = app.world().resource::<Content>().buildings.iter().position(|b| b.id == "hq").unwrap();
+        let at = Vec2::new(300.0, 40.0);
+        let hq = app.world_mut().spawn((Position(at), Building { def: hq }, Faction::A, Selectable)).id();
+        let camera = app.world_mut().spawn((Camera2d, Transform::default())).id();
+        app.world_mut().resource_mut::<ControlGroups>().groups[0] = vec![hq];
+        for _ in 0..2 {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Digit1);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Digit1);
+            keys.clear();
+        }
+        assert!(app.world().resource::<CommandQueue>().0.is_empty());
+        assert_eq!(app.world().get::<Transform>(camera).unwrap().translation.truncate(), at);
+    }
+
+    /// A or a build key in the middle of a box drag does not turn its release
+    /// into an order.
+    #[test]
+    fn a_mode_key_during_a_drag_leaves_the_drag_a_selection() {
+        for key in [KeyCode::KeyA, PLACE_KEYS[0]] {
+            let mut app = test_app();
+            let unit = app
+                .world_mut()
+                .spawn((Position(Vec2::ZERO), UnitKind::Scout, UnitDefIdx(0), Faction::A, Selectable, Selected))
+                .id();
+            app.world_mut().resource_mut::<CursorWorld>().0 = Some(Vec2::splat(-50.0));
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+            app.world_mut().resource_mut::<CursorWorld>().0 = Some(Vec2::splat(50.0));
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
+            app.update();
+            assert!(app.world().resource::<CommandQueue>().0.is_empty(), "{key:?} made it an order");
+            assert!(app.world().get::<Selected>(unit).is_some());
+        }
+    }
+
+    /// Right-clicking an enemy with the army and a worker selected sends the
+    /// army; the worker keeps its job. A worker alone just walks there.
+    #[test]
+    fn an_attack_order_leaves_the_workers_out() {
+        let mut app = test_app();
+        let c = app.world().resource::<Content>();
+        let (worker, ripper) = (c.unit_index("worker").unwrap(), c.unit_index("ripper").unwrap());
+        let mut spawn = |x: f32, unit, side| {
+            app.world_mut()
+                .spawn((Position(Vec2::new(x, 0.0)), UnitKind::Scout, UnitDefIdx(unit), side, Selectable))
+                .id()
+        };
+        let (w, r, foe) = (spawn(0.0, worker, Faction::A), spawn(50.0, ripper, Faction::A), spawn(300.0, ripper, Faction::B));
+        app.world_mut().entity_mut(w).insert(Selected);
+        app.world_mut().entity_mut(r).insert(Selected);
+        app.world_mut().resource_mut::<CursorWorld>().0 = Some(Vec2::new(300.0, 0.0));
+        let right_click = |app: &mut App| {
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+            app.update();
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.release(MouseButton::Right);
+            mouse.clear();
+            let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+            let order = queue.0.front().expect("an order").order().clone();
+            *queue = CommandQueue::default();
+            order
+        };
+        match right_click(&mut app) {
+            Order::AttackTarget { units, target } => assert_eq!((units, target), (vec![r], foe)),
+            other => panic!("{other:?}"),
+        }
+        app.world_mut().entity_mut(r).remove::<Selected>();
+        assert!(matches!(right_click(&mut app), Order::MoveTo { .. }));
     }
 }

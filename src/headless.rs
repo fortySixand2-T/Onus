@@ -25,6 +25,7 @@ use crate::sim::combat::{Casualties, Health};
 use crate::sim::content::{Content, ContentError};
 use crate::sim::economy::{Building, ProductionQueue, Stockpiles, UnitDefIdx};
 use crate::sim::nation::{NationRules, UnknownNation};
+use crate::sim::replay::SpawnSlot;
 use crate::sim::spatial::Faction;
 use crate::sim::three::{EconomyMode, EconomyRefused};
 use crate::sim::{
@@ -403,6 +404,14 @@ pub fn populate(
 
     let worker = content.unit_index("worker").expect("content has a `worker` unit");
     let hq = content.building_index("hq").expect("content has an `hq` building");
+    // Numbered by setup order, not by entity slot: a campaign's next battle and
+    // a restarted one are fielded in a world whose slots were used before
+    // (F-105). Everything `populate` spawns needs a slot, or it sorts last.
+    let mut spawned = 0;
+    let mut slot = || {
+        spawned += 1;
+        SpawnSlot { stage: 0, seq: spawned }
+    };
     for faction in SIDES {
         let base = base_of(faction, settings.orientation);
         // A campaign battle side with a roster brings its own army and
@@ -413,6 +422,7 @@ pub fn populate(
             .is_some_and(|b| b.side(faction).roster.is_some());
         if roster {
             world.spawn((
+                slot(),
                 Position(base + Vec2::new(0.0, 250.0)),
                 ResourceNode {
                     amount: NODE_AMOUNT,
@@ -421,12 +431,14 @@ pub fn populate(
             continue;
         }
         world.spawn((
+            slot(),
             Position(base),
             Building { def: hq },
             faction,
             ProductionQueue::default(),
         ));
         world.spawn((
+            slot(),
             Position(base + Vec2::new(0.0, 250.0)),
             ResourceNode {
                 amount: NODE_AMOUNT,
@@ -434,6 +446,7 @@ pub fn populate(
         ));
         for i in 0..STARTING_WORKERS {
             world.spawn((
+                slot(),
                 Position(base + Vec2::new(0.0, 20.0 * i as f32)),
                 UnitDefIdx(worker),
                 content.units[worker].mvp_kind,

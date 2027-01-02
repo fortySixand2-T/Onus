@@ -38,7 +38,10 @@ use crate::sim::{
 /// Wire protocol version. Two peers that do not agree on it do not play: the
 /// frames mean different things, and "mostly compatible" is how a desync gets
 /// blamed on the simulation.
-pub const PROTOCOL_VERSION: u32 = 1;
+///
+/// 2: the `AttackTarget` and `Stop` orders (F-105). A build without them would
+/// agree to play and then fail on the first one.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 // ---- configuration ----------------------------------------------------------
 

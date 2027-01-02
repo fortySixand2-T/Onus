@@ -77,21 +77,23 @@ pub fn build_showcase_app() -> App {
     app.add_systems(Startup, spawn_showcase_view).add_systems(
         Update,
         (
-            retreat_key,
+            retreat_key.run_if(crate::sim::victory::match_running),
             toggle_pause,
             cycle_speed,
-            restart_showcase,
             follow_or_overview.after(crate::camera::BattleCameraSet),
             show_result,
         ),
     );
+    add_restart(&mut app);
     field_showcase(app.world_mut());
     app
 }
 
 /// How much closer than a battle's own zoom the close-up is.
 const CLOSE_UP: f32 = 0.3;
-const SPEED_HZ: [f64; 3] = [30.0, 60.0, 120.0];
+/// How fast the clock runs, not how long a tick is: the sim steps by the
+/// tick's length, so another length is another battle (F-105).
+const SPEEDS: [f32; 3] = [0.5, 1.0, 2.0];
 const SPEED_LABELS: [&str; 3] = ["0.5×", "1×", "2×"];
 
 #[derive(Resource)]
@@ -105,12 +107,13 @@ struct ShowcaseSpeed(usize);
 fn follow_or_overview(
     keys: Res<ButtonInput<KeyCode>>,
     mut follow: ResMut<FollowWarden>,
-    cam_cfg: Option<Res<crate::camera::BattleCamera>>,
+    cam_cfg: Option<ResMut<crate::camera::BattleCamera>>,
     content: Res<Content>,
     generals: Query<(&UnitDefIdx, &Faction, &Position), With<General>>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
-    if cam_cfg.as_deref().is_some_and(|c| c.user_moved) {
+    if let Some(mut cam) = cam_cfg.filter(|c| c.user_moved) {
+        cam.user_moved = false;
         follow.0 = false;
     }
     let toggled = keys.just_pressed(KeyCode::KeyZ);
@@ -149,20 +152,30 @@ fn toggle_pause(
 fn cycle_speed(
     keys: Res<ButtonInput<KeyCode>>,
     mut speed: ResMut<ShowcaseSpeed>,
-    mut fixed: ResMut<Time<Fixed>>,
+    mut clock: ResMut<Time<Virtual>>,
 ) {
     let mut idx = speed.0;
     if keys.just_pressed(KeyCode::BracketLeft) {
         idx = idx.saturating_sub(1);
     } else if keys.just_pressed(KeyCode::BracketRight) {
-        idx = (idx + 1).min(SPEED_HZ.len() - 1);
+        idx = (idx + 1).min(SPEEDS.len() - 1);
     } else {
         return;
     }
     if idx != speed.0 {
         speed.0 = idx;
-        fixed.set_timestep_hz(SPEED_HZ[idx]);
+        clock.set_relative_speed(SPEEDS[idx]);
     }
+}
+
+/// R works between the frames' own schedules. In `Update`, another system may
+/// have queued a change to a unit that the restart then removes, which is a
+/// panic when the change is applied (F-105).
+fn add_restart(app: &mut App) {
+    app.add_systems(
+        RunFixedMainLoop,
+        restart_showcase.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+    );
 }
 
 /// R: cleanly restart the showcase battle without relaunching the app.
@@ -182,6 +195,7 @@ fn restart_showcase(world: &mut World) {
     }
     crate::unit_sprites::clear(world);
     crate::battle_fx::clear(world);
+    crate::client::reset_battle_input(world);
     world.remove_resource::<BattleState>();
     world.remove_resource::<crate::sim::battle::AuraField>();
     world.remove_resource::<crate::sim::ai::BattleAiJournal>();
@@ -196,14 +210,23 @@ fn restart_showcase(world: &mut World) {
     if let Some(mut gate) = world.get_resource_mut::<crate::sim::TickGate>() {
         gate.open();
     }
-    if let Some(mut fixed) = world.get_resource_mut::<Time<Fixed>>() {
-        fixed.set_timestep_hz(60.0);
+    if let Some(mut clock) = world.get_resource_mut::<Time<Virtual>>() {
+        clock.set_relative_speed(1.0);
     }
     if let Some(mut speed) = world.get_resource_mut::<ShowcaseSpeed>() {
         speed.0 = 1;
     }
     if let Some(mut follow) = world.get_resource_mut::<FollowWarden>() {
         follow.0 = true;
+    }
+    if let Some(mut cam) = world.get_resource_mut::<crate::camera::BattleCamera>() {
+        cam.user_moved = false;
+        cam.drag_anchor = None;
+    }
+    for mut projection in world.query_filtered::<&mut Projection, With<Camera2d>>().iter_mut(world) {
+        if let Projection::Orthographic(o) = &mut *projection {
+            o.scale = BATTLE_SCALE * CLOSE_UP;
+        }
     }
 }
 
@@ -315,13 +338,15 @@ mod tests {
             .insert_resource(FollowWarden(false))
             .insert_resource(ShowcaseSpeed(2));
         crate::add_sim_systems(&mut app, Update);
-        app.add_systems(Update, restart_showcase);
+        add_restart(&mut app);
         field_showcase(app.world_mut());
 
         for _ in 0..30 {
             crate::headless::step(&mut app);
         }
         assert!(app.world().resource::<crate::MatchState>().tick() >= 30);
+        app.world_mut().resource_mut::<Time<Virtual>>().set_relative_speed(2.0);
+        app.insert_resource(crate::client::CommandMode { attack_move: true, build_slot: None });
 
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
         app.update();
@@ -331,6 +356,191 @@ mod tests {
             app.world().resource::<crate::MatchState>().tick()
         );
         assert_eq!(app.world().resource::<ShowcaseSpeed>().0, 1);
+        assert_eq!(app.world().resource::<Time<Virtual>>().relative_speed(), 1.0);
+        assert_eq!(*app.world().resource::<crate::client::CommandMode>(), crate::client::CommandMode::default());
+        assert!(app.world().resource::<FollowWarden>().0);
+    }
+
+    /// The showcase from R to its `frames`-th frame of 1/60 s, with `key`
+    /// pressed on the first. Returns the hash of every tick played.
+    fn played_with(key: Option<KeyCode>, frames: u32) -> Vec<u64> {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/data");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+            .insert_resource(Content::load_from_dir(&dir).unwrap())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(crate::sim::replay::StateHashLog::default())
+            .insert_resource(ShowcaseSpeed(1));
+        crate::add_sim_systems(&mut app, FixedUpdate);
+        app.add_systems(Update, cycle_speed);
+        field_showcase(app.world_mut());
+        let tick_length = app.world().resource::<Time<Fixed>>().timestep();
+        if let Some(key) = key {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+        }
+        for _ in 0..frames {
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        }
+        assert_eq!(app.world().resource::<Time<Fixed>>().timestep(), tick_length, "{key:?} changed the tick");
+        app.world().resource::<crate::sim::replay::StateHashLog>().0.clone()
+    }
+
+    /// `[` and `]` change how fast the battle is shown and nothing about it:
+    /// half and twice the ticks in the same time, each tick the same.
+    #[test]
+    fn the_speed_keys_change_the_pace_and_not_the_battle() {
+        let normal = played_with(None, 2_400);
+        let half = played_with(Some(KeyCode::BracketLeft), 2_400);
+        let double = played_with(Some(KeyCode::BracketRight), 1_200);
+        let about = |n: usize, want: usize| n.abs_diff(want) <= 3;
+        assert!(about(normal.len(), 2_400), "{} ticks at 1x", normal.len());
+        assert!(about(half.len(), 1_200), "{} ticks at 0.5x", half.len());
+        assert!(about(double.len(), 2_400), "{} ticks at 2x", double.len());
+        for (name, other) in [("0.5x", &half), ("2x", &double)] {
+            let at = normal.iter().zip(other).position(|(a, b)| a != b);
+            assert_eq!(at, None, "{name} plays another battle");
+        }
+    }
+
+    /// Double-tapping a control group takes the camera to it and leaves it
+    /// there, though the showcase was following the Ley-Warden.
+    #[test]
+    fn a_double_tapped_group_takes_the_camera_from_the_follow() {
+        use crate::client::{ControlGroups, CursorWorld};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/data");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Content::load_from_dir(&dir).unwrap())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .init_resource::<CursorWorld>()
+            .init_resource::<ControlGroups>()
+            .init_resource::<crate::camera::BattleCamera>()
+            .insert_resource(FollowWarden(true))
+            .add_systems(
+                Update,
+                // The group first: what it says must outlast the camera's turn.
+                (
+                    crate::input::control_groups_and_idle,
+                    crate::camera::pan_and_zoom_camera,
+                    follow_or_overview,
+                )
+                    .chain(),
+            );
+        field_showcase(app.world_mut());
+        let camera = app
+            .world_mut()
+            .spawn((Camera2d, Projection::Orthographic(OrthographicProjection::default_2d())))
+            .id();
+        let sentinel = app.world().resource::<Content>().unit_index("sentinel").unwrap();
+        let world = app.world_mut();
+        let (unit, at) = world
+            .query::<(Entity, &UnitDefIdx, &Faction, &Position)>()
+            .iter(world)
+            .find(|(_, u, f, _)| u.0 == sentinel && **f == PLAYER_FACTION)
+            .map(|(e, _, _, p)| (e, p.0))
+            .unwrap();
+        world.resource_mut::<ControlGroups>().groups[4] = vec![unit];
+        let camera_at = |app: &App| app.world().get::<Transform>(camera).unwrap().translation.truncate();
+        app.update();
+        assert!(camera_at(&app).distance(at) > 10.0, "it follows the Warden, not the unit");
+        for _ in 0..2 {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit5);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Digit5);
+            keys.clear();
+        }
+        for _ in 0..3 {
+            app.update();
+            assert!(camera_at(&app).distance(at) < 1.0, "{} is not {at}", camera_at(&app));
+        }
+    }
+
+    /// The showcase with its whole view, without a window.
+    fn viewed() -> App {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/data");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1.0 / 60.0),
+            ))
+            .insert_resource(Content::load_from_dir(&dir).unwrap())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<bevy::gizmos::GizmoAsset>>()
+            .init_gizmo_group::<DefaultGizmoConfigGroup>()
+            .insert_resource(FollowWarden(true))
+            .insert_resource(ShowcaseSpeed(1));
+        crate::add_sim_systems(&mut app, FixedUpdate);
+        add_battle_view(&mut app);
+        app.add_systems(Startup, spawn_showcase_view)
+            .add_systems(Update, follow_or_overview.after(crate::camera::BattleCameraSet));
+        add_restart(&mut app);
+        field_showcase(app.world_mut());
+        app
+    }
+
+    fn tap(app: &mut App, key: KeyCode) {
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.clear();
+    }
+
+    /// R on any frame, also while the view is still dressing the units, and
+    /// again right after: nothing queued for a removed unit is left to fail.
+    #[test]
+    fn r_is_safe_on_every_frame() {
+        for first in 0..4 {
+            for second in 0..3 {
+                let mut app = viewed();
+                for _ in 0..first {
+                    app.update();
+                }
+                tap(&mut app, KeyCode::KeyR);
+                for _ in 0..second {
+                    app.update();
+                }
+                tap(&mut app, KeyCode::KeyR);
+                app.update();
+                app.update();
+                let world = app.world_mut();
+                assert_eq!(world.query_filtered::<(), With<General>>().iter(world).count(), 3);
+            }
+        }
+    }
+
+    /// R also takes the camera back to the close-up it started with.
+    #[test]
+    fn r_restores_the_close_up() {
+        let mut app = viewed();
+        let scale = |app: &mut App| {
+            let world = app.world_mut();
+            match world.query_filtered::<&Projection, With<Camera2d>>().single(world).unwrap() {
+                Projection::Orthographic(o) => o.scale,
+                _ => panic!("not orthographic"),
+            }
+        };
+        app.update();
+        let near = scale(&mut app);
+        tap(&mut app, KeyCode::KeyZ);
+        assert!(scale(&mut app) > near * 2.0);
+        tap(&mut app, KeyCode::KeyR);
+        app.update();
+        assert_eq!(scale(&mut app), near);
         assert!(app.world().resource::<FollowWarden>().0);
     }
 }

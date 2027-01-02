@@ -164,6 +164,13 @@ struct ArtSet {
     team: Option<[Handle<Image>; 4]>,
 }
 
+impl ArtSet {
+    fn release(&mut self) {
+        self.sheets.clear();
+        self.team = None;
+    }
+}
+
 type LoadSheet = Box<dyn FnMut(String) -> Handle<Image> + Send + Sync>;
 type IsLoaded = Box<dyn Fn(&Handle<Image>) -> bool + Send + Sync>;
 
@@ -506,6 +513,14 @@ pub fn clear(world: &mut World) {
     }
 }
 
+/// Let go of every sheet, when a battle is cleared and its view stops running:
+/// `release_unused` runs only with the view, so it never sees the empty field.
+pub fn release_all(world: &mut World) {
+    if let Some(mut art) = world.get_resource_mut::<UnitArt>() {
+        art.sets.values_mut().for_each(ArtSet::release);
+    }
+}
+
 /// The systems below, for a caller that must order or gate them.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UnitSprites;
@@ -791,8 +806,7 @@ fn release_unused(mut art: ResMut<UnitArt>, units: Query<&UnitDefIdx>, wrecks: Q
     let shown: BTreeSet<usize> = units.iter().map(|u| u.0).chain(wrecks.iter().map(|w| w.anim.unit)).collect();
     for (unit, set) in &mut art.sets {
         if !shown.contains(unit) {
-            set.sheets.clear();
-            set.team = None;
+            set.release();
         }
     }
 }

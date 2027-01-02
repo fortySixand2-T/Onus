@@ -193,14 +193,28 @@ pub struct SimBatch(pub u64);
 /// Deterministic entity ordering key for sim passes.
 pub type SimOrderKey = (u8, std::cmp::Reverse<u64>, u64);
 
-/// Deterministic within-tick spawn sequence stamped by sim spawners so
-/// [`identify`] assigns [`SimId`]s in sim order rather than ECS entity-slot
-/// order (resolves `F-100 S6`). Removed immediately by [`identify`] once
-/// [`SimId`] is attached.
+/// Deterministic spawn sequence stamped by the sim's spawners, a match's setup
+/// (F-105) and a tick's own (`F-100 S6`) alike, so [`identify`] assigns
+/// [`SimId`]s in sim order rather than ECS entity-slot order. Removed
+/// immediately by [`identify`] once [`SimId`] is attached.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SpawnSlot {
     pub stage: u8,
     pub seq: u64,
+}
+
+/// The order [`identify`] numbers entities in that have no [`SimId`] yet:
+/// last spawned first, which is what a new world's `Entity::to_bits()` gives.
+/// By [`SpawnSlot`] where there is one, so a world whose entity slots were used
+/// before gives the same order; by `to_bits()`, after those, where there is not.
+pub type FreshOrderKey = (u8, std::cmp::Reverse<(u8, u64)>, u64);
+
+/// See [`FreshOrderKey`].
+pub fn fresh_order_key(slot: Option<&SpawnSlot>, entity: Entity) -> FreshOrderKey {
+    match slot {
+        Some(s) => (0, std::cmp::Reverse((s.stage, s.seq)), 0),
+        None => (1, std::cmp::Reverse((0, 0)), entity.to_bits()),
+    }
 }
 
 /// Deterministic entity ordering key for sim passes: prefers `(SimBatch, SimId)`
@@ -221,11 +235,13 @@ pub fn sim_order_key(
 ///
 /// "A thing in the world" is an entity with a [`Position`] — every unit,
 /// building and resource node has one, and nothing else in the sim does.
-/// Mid-tick sim spawns carry a [`SpawnSlot`] so their ids follow the sim's own
-/// spawn sequence (`Reverse((stage, seq))` matches Bevy 0.19's `NonMaxU32`
-/// `!index` order on fresh gen-0 spawns while being completely independent of
-/// ECS generations and free-list recycling, `F-100 S6`). Entities without a
-/// slot (tick-0 setup spawns) fall back to ascending `Entity::to_bits()`.
+/// Sim spawns, in a tick and in a headless or campaign match's setup, carry a
+/// [`SpawnSlot`] so their ids follow the sim's own spawn sequence
+/// (`Reverse((stage, seq))` matches Bevy 0.19's `NonMaxU32` `!index` order on
+/// fresh gen-0 spawns while being completely independent of ECS generations
+/// and free-list recycling, `F-100 S6`, F-105). Entities without a slot (the
+/// skirmish's own setup, which only ever runs in a new world) fall back to
+/// ascending `Entity::to_bits()`: see [`fresh_order_key`].
 ///
 /// It is an **exclusive** system, so the ids exist the moment it returns rather
 /// than at the next sync point, and it runs **twice** in the chain: once early
@@ -247,10 +263,7 @@ pub fn identify(world: &mut World) {
     if fresh.is_empty() {
         return;
     }
-    fresh.sort_unstable_by_key(|(e, slot)| match slot {
-        Some(s) => (0u8, std::cmp::Reverse((s.stage, s.seq)), 0u64),
-        None => (1u8, std::cmp::Reverse((0u8, 0u64)), e.to_bits()),
-    });
+    fresh.sort_unstable_by_key(|(e, slot)| fresh_order_key(slot.as_ref(), *e));
     let mut assigned: Vec<(Entity, SimId)> = Vec::with_capacity(fresh.len());
     let batch = world.resource_scope(|_w, mut ids: Mut<SimIds>| {
         ids.batch += 1;
@@ -1970,4 +1983,23 @@ pub fn state_hash(world: &mut World) -> u64 {
         mix(d);
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sim passes go by number, newest batch first, whatever entity slots the
+    /// things hold.
+    #[test]
+    fn the_sim_order_ignores_entity_bits() {
+        let mut world = World::new();
+        let mut e: Vec<Entity> = (0..4).map(|_| world.spawn_empty().id()).collect();
+        let named = [(SimId(2), SimBatch(2)), (SimId(3), SimBatch(2)), (SimId(0), SimBatch(1)), (SimId(1), SimBatch(1))];
+        for _ in 0..2 {
+            let keys: Vec<_> = named.iter().zip(&e).map(|((id, b), e)| sim_order_key(Some(id), Some(b), *e)).collect();
+            assert!(keys.is_sorted(), "{keys:?}");
+            e.reverse();
+        }
+    }
 }

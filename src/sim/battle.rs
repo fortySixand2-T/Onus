@@ -55,7 +55,7 @@ use crate::sim::combat::{Engaging, Health, StatBonus};
 use crate::sim::content::{AuraModifier, AuraScaling, AuraStat, Content};
 use crate::sim::economy::{self, Building, ProductionQueue, UnitDefIdx};
 use crate::sim::nation::{Defs, NationRules};
-use crate::sim::replay::SimId;
+use crate::sim::replay::{SimId, SpawnSlot};
 use crate::sim::spatial::Faction;
 use crate::sim::victory::count_victory_buildings;
 use crate::sim::{AttackMoveDest, MatchState, MoveTarget, Position};
@@ -336,11 +336,15 @@ fn spawn_roster(
     world: &mut World,
     content: &Content,
     defs: Defs,
-    battle: &crate::sim::content::BattleDef,
     side: Faction,
     g: SideGround,
     roster: &Roster,
+    slot_of: &mut impl FnMut() -> SpawnSlot,
 ) -> (Vec<Entity>, Vec<Entity>) {
+    let battle = content
+        .battle
+        .as_ref()
+        .expect("BattleSetup::check admits only content with a battle block");
     let across = Vec2::new(-g.front.y, g.front.x);
     let mut buildings = Vec::with_capacity(roster.buildings.len());
     let mut units = Vec::with_capacity(roster.units.len());
@@ -354,6 +358,7 @@ fn spawn_roster(
         let slot = if k % 2 == 1 { step } else { -step };
         let full = defs.building_health(side, def);
         let mut e = world.spawn((
+            slot_of(),
             Position(g.base + across * (slot * battle.building_spacing)),
             Building { def },
             side,
@@ -386,6 +391,7 @@ fn spawn_roster(
         let at = g.base + g.front * back + line_offset(g, col, in_row, battle.formation_spacing);
         let full = defs.unit_health(side, idx);
         let e = world.spawn((
+            slot_of(),
             Position(at),
             UnitDefIdx(idx),
             content.units[idx].mvp_kind,
@@ -412,9 +418,9 @@ pub struct SideEntities {
 
 /// Field the setup's Generals and install the battle's state. Call after the
 /// skirmish start has been spawned; the setup must already have passed
-/// [`BattleSetup::check`]. Spawns in faction-slot order, so entity allocation
-/// is a function of the setup alone. Returns what it spawned, per faction
-/// slot.
+/// [`BattleSetup::check`]. Spawns in faction-slot order, each with a
+/// [`SpawnSlot`], so the numbering is a function of the setup alone. Returns
+/// what it spawned, per faction slot.
 pub fn install(world: &mut World, setup: &BattleSetup, ground: [SideGround; 2]) -> [SideEntities; 2] {
     let content = world.resource::<Content>().clone();
     // The match's nations (C2), installed before the battle: a roster enters
@@ -425,6 +431,13 @@ pub fn install(world: &mut World, setup: &BattleSetup, ground: [SideGround; 2]) 
         .battle
         .as_ref()
         .expect("BattleSetup::check admits only content with a battle block");
+    // After the skirmish start (stage 0) and before the wells (stage 2), by
+    // setup order whatever entity slots the world hands out (F-105).
+    let mut count = 0;
+    let mut slot_of = || {
+        count += 1;
+        SpawnSlot { stage: 1, seq: count }
+    };
     let mut fielded = Vec::new();
     let mut spawned: [SideEntities; 2] = Default::default();
     for (slot, side) in SLOTS.iter().enumerate() {
@@ -440,6 +453,7 @@ pub fn install(world: &mut World, setup: &BattleSetup, ground: [SideGround; 2]) 
                 + line_offset(g, j, line, battle.formation_spacing);
             let entity = world
                 .spawn((
+                    slot_of(),
                     Position(at),
                     UnitDefIdx(idx),
                     def.mvp_kind,
@@ -462,7 +476,7 @@ pub fn install(world: &mut World, setup: &BattleSetup, ground: [SideGround; 2]) 
             });
         }
         if let Some(roster) = &setup.sides[slot].roster {
-            let (buildings, units) = spawn_roster(world, &content, defs, battle, *side, g, roster);
+            let (buildings, units) = spawn_roster(world, &content, defs, *side, g, roster, &mut slot_of);
             spawned[slot].buildings = buildings;
             spawned[slot].units = units;
         }

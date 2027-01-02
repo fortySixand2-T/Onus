@@ -90,6 +90,7 @@ pub fn add_battle_view(app: &mut App) {
                     .run_if(crate::sim::victory::match_running),
                 input::emit_build_commands
                     .after(input::update_cursor)
+                    .before(input::control_groups_and_idle)
                     .run_if(crate::sim::victory::match_running),
                 input::control_groups_and_idle
                     .after(input::selection)

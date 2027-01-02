@@ -14,6 +14,7 @@ use crate::sim::battle::{AuraField, AuraRank, BattleState, General};
 use crate::sim::combat::StatBonus;
 use crate::sim::economy::{Building, Stockpiles, UnitDefIdx};
 use crate::sim::nation::NationRules;
+use crate::sim::replay::SimId;
 use crate::sim::{
     AttackCooldown, AttackMoveDest, Content, Faction, FocusTarget, GatherTarget, Health,
     MatchState, MoveTarget, Position, Target,
@@ -100,8 +101,9 @@ pub struct FxEvent {
 #[derive(Resource, Default, Debug)]
 pub struct CombatFxState {
     pub last_tick: Option<u32>,
-    pub prev_cd: BTreeMap<Entity, u32>,
-    pub prev_hp: BTreeMap<Entity, (u32, Vec2, Faction)>,
+    /// Each unit's cooldown and target when last looked at.
+    pub attackers: BTreeMap<Entity, (u32, Option<Entity>)>,
+    pub seen: BTreeMap<Entity, Seen>,
     pub events: Vec<FxEvent>,
 }
 
@@ -201,75 +203,128 @@ fn push_attack_fx(fx: &mut CombatFxState, content: &Content, atk_idx: usize, fro
     }
 }
 
+/// What was last seen of something on the field: enough to draw the blow that
+/// kills it after it is gone.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen {
+    pos: Vec2,
+    unit: Option<usize>,
+    faction: Faction,
+    /// Current and full. None until the first hit on some buildings, which the
+    /// sim gives their HP then.
+    hp: Option<(u32, u32)>,
+    id: Option<SimId>,
+}
+
 #[allow(clippy::type_complexity)]
 fn detect_combat_fx(
     sim: Res<MatchState>,
     content: Res<Content>,
     battle: Option<Res<BattleState>>,
     mut fx: ResMut<CombatFxState>,
-    units: Query<(Entity, &Position, &UnitDefIdx, &Faction, Option<&AttackCooldown>, Option<&Target>)>,
-    hp_q: Query<(Entity, &Position, &Health, &Faction)>,
-    defs_q: Query<(&Position, Option<&UnitDefIdx>)>,
+    attackers: Query<(Entity, &Position, &UnitDefIdx, &Faction, Option<&AttackCooldown>, Option<&Target>)>,
+    field: Query<
+        (Entity, &Position, &Faction, Option<&UnitDefIdx>, Option<&Health>, Option<&SimId>),
+        Or<(With<UnitDefIdx>, With<Building>)>,
+    >,
 ) {
     let tick = sim.tick();
     if fx.last_tick == Some(tick) {
         return;
     }
+    let one_tick = fx.last_tick.is_some_and(|t| t.checked_add(1) == Some(tick));
     fx.last_tick = Some(tick);
 
-    let mut next_cd = BTreeMap::new();
-    for (e, pos, def, _faction, cd, target) in &units {
-        let now_cd = cd.map_or(0, |c| c.0);
-        if let Some(&prev) = fx.prev_cd.get(&e) {
-            if now_cd > prev {
-                if let Some(t) = target {
-                    if let Ok((tpos, tdef)) = defs_q.get(t.0) {
-                        let nemesis = tdef.is_some_and(|td| is_nemesis_pair(&content, def.0, td.0));
-                        push_attack_fx(
-                            &mut fx,
-                            &content,
-                            def.0,
-                            pos.0 + Vec2::new(0.0, 12.0),
-                            tpos.0 + Vec2::new(0.0, 10.0),
-                            nemesis,
-                        );
-                    }
+    let now: BTreeMap<Entity, Seen> = field
+        .iter()
+        .map(|(e, pos, faction, unit, hp, id)| {
+            let seen = Seen {
+                pos: pos.0,
+                unit: unit.map(|u| u.0),
+                faction: *faction,
+                hp: hp.map(|h| (h.current, h.max)),
+                id: id.copied(),
+            };
+            (e, seen)
+        })
+        .collect();
+    let before = std::mem::take(&mut fx.seen);
+    // What is gone died, unless that very unit got off the field.
+    let escaped = |id: Option<SimId>| {
+        battle
+            .as_ref()
+            .is_some_and(|b| b.escaped().iter().any(|x| Some(x.sim_id) == id))
+    };
+    let dead: BTreeMap<Entity, Seen> = before
+        .iter()
+        .filter(|(e, s)| !now.contains_key(e) && !escaped(s.id))
+        .map(|(e, s)| (*e, *s))
+        .collect();
+
+    let mut next = BTreeMap::new();
+    for (e, pos, def, faction, cd, target) in &attackers {
+        let cd = cd.map_or(0, |c| c.0);
+        let target = target.map(|t| t.0);
+        if let Some(&(prev_cd, prev_target)) = fx.attackers.get(&e) {
+            if cd > prev_cd {
+                // The sim drops a target that died, so a killing blow has none,
+                // or, when more ticks than one have passed, already the next.
+                let felled = prev_target.and_then(|t| dead.get(&t));
+                let standing = target.and_then(|t| now.get(&t));
+                let struck = match (standing, felled) {
+                    (Some(s), None) => Some(s),
+                    (Some(s), Some(_)) if one_tick => Some(s),
+                    (_, Some(d)) => Some(d),
+                    // It found its target and felled it between two looks.
+                    (None, None) => dead
+                        .values()
+                        .filter(|d| d.faction != *faction)
+                        .min_by(|a, b| a.pos.distance_squared(pos.0).total_cmp(&b.pos.distance_squared(pos.0))),
+                };
+                if let Some(s) = struck {
+                    push_attack_fx(
+                        &mut fx,
+                        &content,
+                        def.0,
+                        pos.0 + Vec2::new(0.0, 12.0),
+                        s.pos + Vec2::new(0.0, 10.0),
+                        s.unit.is_some_and(|u| is_nemesis_pair(&content, def.0, u)),
+                    );
                 }
             }
         }
-        next_cd.insert(e, now_cd);
+        next.insert(e, (cd, target));
     }
-    fx.prev_cd = next_cd;
+    fx.attackers = next;
 
-    let mut next_hp = BTreeMap::new();
-    for (e, pos, hp, faction) in &hp_q {
-        if let Some(&(prev_cur, _, _)) = fx.prev_hp.get(&e) {
-            if hp.current < prev_cur && fx.events.len() < 180 {
-                fx.events.push(FxEvent {
-                    kind: FxEventKind::HitSpark { pos: pos.0 + Vec2::new(0.0, 10.0) },
-                    age: 0.0,
-                    duration: 0.12,
-                });
-            }
+    for (e, s) in &now {
+        let hit = match (before.get(e), s.hp) {
+            (Some(b), Some((hp, max))) => hp < b.hp.map_or(max, |(was, _)| was),
+            _ => false,
+        };
+        if hit && fx.events.len() < 180 {
+            fx.events.push(FxEvent {
+                kind: FxEventKind::HitSpark { pos: s.pos + Vec2::new(0.0, 10.0) },
+                age: 0.0,
+                duration: 0.12,
+            });
         }
-        next_hp.insert(e, (hp.current, pos.0, *faction));
     }
-    let escaped_count = battle.as_ref().map_or(0, |b| b.escaped().len());
-    let prev_hp = std::mem::replace(&mut fx.prev_hp, next_hp);
-    for (e, (_, old_pos, old_fac)) in prev_hp {
-        if !fx.prev_hp.contains_key(&e) && escaped_count == 0 && fx.events.len() < 180 {
-            let color = if old_fac == PLAYER_FACTION {
+    for s in dead.values() {
+        if fx.events.len() < 180 {
+            let color = if s.faction == PLAYER_FACTION {
                 Color::srgba(0.35, 0.72, 1.0, 0.85)
             } else {
                 Color::srgba(1.0, 0.42, 0.25, 0.85)
             };
             fx.events.push(FxEvent {
-                kind: FxEventKind::DeathBurst { pos: old_pos, color },
+                kind: FxEventKind::DeathBurst { pos: s.pos, color },
                 age: 0.0,
                 duration: 0.30,
             });
         }
     }
+    fx.seen = now;
 }
 
 // ---- rendering FX & decals -------------------------------------------------
@@ -411,18 +466,23 @@ fn draw_health_bars(
     mut gizmos: Gizmos,
     art: Option<Res<UnitArt>>,
     auras: Option<Res<AuraField>>,
+    content: Res<Content>,
     entities: Query<(
         Entity,
         &Position,
-        &Health,
+        Option<&Health>,
         &Faction,
         Option<&UnitDefIdx>,
         Has<General>,
-        Has<Building>,
+        Option<&Building>,
         Has<Selected>,
     )>,
 ) {
-    for (e, pos, hp, faction, def, is_gen, is_bldg, is_sel) in &entities {
+    for (e, pos, hp, faction, def, is_gen, building, is_sel) in &entities {
+        let is_bldg = building.is_some();
+        // A building without HP yet has not been hit: a full bar.
+        let full = building.map(|b| Health::from_building_def(&content, b.def));
+        let Some(hp) = hp.copied().or(full) else { continue };
         if hp.max == 0 {
             continue;
         }
@@ -589,7 +649,6 @@ fn draw_order_lines_and_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::replay::SimId;
 
     #[test]
     fn combat_fx_detects_nemesis_counter_and_clears_cleanly() {

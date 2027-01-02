@@ -8316,7 +8316,7 @@ the end of a battle feels right.
 
 ## F-102 — `F-100 S6` numbering fix, `_team` nation-accent tinting, and first army units (`bulwark`, `ripper`) (ART step 3)
 
-**1. `F-100 S6` resolved: deterministic `SimId` numbering & ordering under client entity churn.**
+**1. `F-100 S6` resolved for spawns in a tick (a battle's own setup: F-105): deterministic `SimId` numbering & ordering under client entity churn.**
 - **Wall hit.** Client presentation (`PlaceholderShadow`, `RankLayer`, `TeamLayer`, `Wreck`) shares Bevy's
   `World` entity allocator with the sim. In Bevy 0.19.1, `EntityIndex::to_bits()` stores bit-inverted
   `!index` (so newer fresh indices have smaller `to_bits()`), `EntityGeneration` sits in the high 32
@@ -8402,7 +8402,7 @@ the end of a battle feels right.
 - `campaign_view::frame_camera` now snaps only on `Screen` transitions (`prev_screen: Local<Option<Screen>>`)
   instead of fighting manual pan/zoom every frame; `campaign_client::clear_field` clears active VFX via
   `battle_fx::clear(world)`.
-- `src/showcase.rs`: added `FollowWarden`, `ShowcaseSpeed` (`[30, 60, 120]` Hz), `Z` follow/overview
+- `src/showcase.rs`: added `FollowWarden`, `ShowcaseSpeed` (`[30, 60, 120]` Hz; wrong, see F-105), `Z` follow/overview
   toggle (yields once `cam.user_moved`), `Space` pause/resume (`TickGate`), `[`/`]` sim speed, and
   `R` instant restart resetting `MatchState`, `CommandQueue`, `SimIds`, `Casualties`, `Produced`,
   sprites, and FX. Pinned by `camera_pans_with_arrows_clamps_bounds_and_zooms_smoothly` and
@@ -8500,3 +8500,63 @@ All four use `assets/art/blender/onus-units/build_<id>.py` → `assets/models/<i
 - Reproduce any unit:
   `blender -b --factory-startup -P assets/art/blender/onus-units/build_<id>.py` then sequentially
   `blender -b assets/art/blender/onus-units/<id>_anim.blend -P assets/art/blender/onus-generals/anim/bake_sprites.py -- <id> 256 <clip>`.
+
+## F-105 — Six bugs the critic found in the art and controls branch
+
+`rts-critic` failed `art3-army-complete` at `0a6c706`. Its tests are kept in `tests/critic_art_review.rs`.
+
+1. **The showcase's speed keys played another battle.** `[`/`]` changed the length of a tick
+   (`set_timestep_hz`), and `movement` steps by that length, so the same seed was won by A at 1× and by
+   B at 0.5× and 2×. They now change `Time<Virtual>`'s relative speed: more or fewer ticks a second, each
+   1/60 s. The battle camera and the double-click and double-tap timers read `Time<Real>`, so they keep
+   their pace. Pinned by `showcase::tests::the_speed_keys_change_the_pace_and_not_the_battle` (per-tick
+   hashes; it replaces the critic's test, which set the timestep itself).
+2. **A battle in a used world was numbered by recycled entity slots.** F-102 gave `SpawnSlot`s to spawns
+   in a tick but not to a battle's setup, so a campaign's second battle, or the showcase after R, could
+   number its units differently with and without the pictures, and diverge from the first tick.
+   `headless::populate` (stage 0) and `battle::install` (stage 1) now stamp every spawn, before the wells
+   (stage 2). `three::hq_frame`, which runs before the numbering, orders by the same key
+   (`fresh_order_key`). A new world numbers as before, so no golden moved. The skirmish's own setup keeps
+   the `to_bits()` fallback: it only runs in a new world.
+3. **The sheets of a campaign battle stayed in memory afterwards.** `release_unused` runs with the battle's
+   view, which is off once the battle is cleared. `clear_field` now calls `unit_sprites::release_all`. The
+   showcase's R does not: it fields the same units again.
+4. **`Ctrl+1`..`3` with a building selected also trained a unit.** Build and train keys now do nothing
+   while Ctrl or Cmd is held.
+5. **A-click and the build ghost queued orders before the start and after the end.** `selection` is not
+   gated, because selecting should always work, but it also gives orders. It now asks `client::OrdersOpen`
+   first, and drops an armed mode when orders are closed. The showcase's T is gated the same way.
+6. **An armed attack-move or build ghost carried over into the next battle.** `client::reset_battle_input`
+   clears it, with the drag, the last click and the control groups, in `clear_field` and on R.
+
+A second critic pass found two more, both fixed here:
+
+7. **A middle-mouse drag swung the camera back and forth.** Nothing ordered `pan_and_zoom_camera` after
+   `update_cursor`, so it could use a cursor point from before the camera's last move and apply the drag
+   twice. It now runs after the cursor. Pinned by `tests/critic_art_review_2.rs`.
+8. **In the showcase, a double-tapped control group (and `.`) lost the camera to the follow.** Those keys now
+   set `BattleCamera::user_moved`, which stays set until the follow reads it. Pinned by
+   `showcase::tests::a_double_tapped_group_takes_the_camera_from_the_follow`.
+
+Also from its notes: A and S do nothing with Ctrl or Cmd held, and `sim_order_key` has a test of its own.
+
+A third pass found five more, fixed here with the notes the second had left:
+
+9. **A killing blow showed no attack effect and no crit.** The sim drops a target that died, so the effect had
+   nothing to aim at. The view now remembers what each attacker aimed at and where it stood.
+10. **After one escape, no death had a burst.** The check was "has anyone escaped"; it is now "has this unit".
+11. **A selected building blocked all nine group digits.** Now only a digit that trains something there.
+    9-11 are pinned by `tests/critic_art_review_3.rs`.
+12. **R could crash the showcase** on a frame where the view had queued a change to a unit R then removed. R now
+    runs outside `Update`. By reading, the end of a campaign battle had the same gap, so the whole battle
+    view now runs before `finish_battle`. R is pinned by `showcase::tests::r_is_safe_on_every_frame`.
+13. **R did not restore the close-up zoom**, nor forget a pan or a drag. It does now.
+
+Also: `.` skips walking workers, double-tapping a group that holds a building trains nothing, and A or a build
+key during a box drag is ignored. Each has a test in `src/input.rs`.
+
+And from the reviews' other notes: an attack order on a mixed selection goes to those who can attack, so the
+workers keep gathering; a building that has never been hit shows its HP bar and its first hit spark;
+`net::PROTOCOL_VERSION` is 2, as an older build cannot read `AttackTarget` or `Stop`. `LOG_FORMAT_VERSION`
+stays 2, on the rule written at its definition (a new variant misreads no old log).
+Left: attack effects are chosen by unit id in `battle_fx.rs`; a new unit gets the slam until it is listed.

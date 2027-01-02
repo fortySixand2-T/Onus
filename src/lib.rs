@@ -104,6 +104,7 @@ pub fn build_app() -> App {
                     .run_if(client::match_started),
                 input::emit_build_commands
                     .after(input::update_cursor)
+                    .before(input::control_groups_and_idle)
                     .run_if(sim::victory::match_running)
                     .run_if(client::match_started),
                 input::control_groups_and_idle

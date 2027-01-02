@@ -55,7 +55,7 @@ flowchart LR
 4. **Build Placement Ghost Preview** *(client-only)*
    - **Done (`gameplay1-controls-fx`):** Click-to-place ghost mode with `Esc`/right-click cancel (`src/input.rs`, `src/battle_fx.rs`).
 5. **Showcase Ergonomics** *(client-only, `src/showcase.rs`)*
-   - **Done (`gameplay1-controls-fx`):** `R` instant battle restart (full state/FX reset), `Space` pause/resume (`TickGate`), `[` / `]` sim speed (`30`/`60`/`120` Hz), `Z` follow/overview toggle yielding to manual pan.
+   - **Done (`gameplay1-controls-fx`):** `R` instant battle restart (full state/FX reset), `Space` pause/resume (`TickGate`), `[` / `]` sim speed (`0.5×`/`1×`/`2×` the ticks per second, each still 1/60 s: F-105), `Z` follow/overview toggle yielding to manual pan.
    - *Remaining:* closer starting spacing (~4 s contact).
 
 **G1 Touchpoints:** `src/input.rs`, `src/client.rs`, `src/setup.rs`, `src/ui.rs`, `src/showcase.rs`, `src/camera.rs` (new), `src/sim/mod.rs` + `src/sim/replay.rs` (only for additive `AttackTarget`/`Stop`/`Hold` variants, keeping existing goldens green).

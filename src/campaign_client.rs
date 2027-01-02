@@ -430,7 +430,9 @@ fn clear_field(world: &mut World) {
         world.despawn(e);
     }
     crate::unit_sprites::clear(world);
+    crate::unit_sprites::release_all(world);
     crate::battle_fx::clear(world);
+    crate::client::reset_battle_input(world);
     world.remove_resource::<BattleState>();
     world.remove_resource::<AuraField>();
     world.remove_resource::<crate::sim::ai::BattleAiJournal>();
@@ -563,7 +565,7 @@ pub fn battle_text(s: &CampaignSession, live: Option<&LiveBattle>) -> String {
     if let Some(l) = live {
         t.push_str(&format!("\nTick {} of {}", l.ticks, l.cap));
     }
-    t.push_str("\n\nLeft-drag: select   Right-click: move   T: retreat");
+    t.push_str("\n\nLeft-drag: select   Right-click: move/focus   A+Click: attack-move   S: stop   T: retreat");
     t
 }
 
@@ -590,8 +592,10 @@ pub fn add_campaign_client(app: &mut App, sim: impl ScheduleLabel + Clone) {
             .run_if(crate::sim::may_tick)
             .run_if(resource_exists::<LiveBattle>),
     );
-    // A death is seen before the battle it decided is cleared.
+    // A death is seen before the battle it decided is cleared, and nothing the
+    // view has queued for a unit is still waiting when the unit goes.
     app.configure_sets(Update, crate::unit_sprites::UnitSprites.before(finish_battle));
+    app.configure_sets(Update, crate::campaign_view::BattleView.before(finish_battle));
     let session = resource_exists::<CampaignSession>;
     app.add_systems(
         Update,

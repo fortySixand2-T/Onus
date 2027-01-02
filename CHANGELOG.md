@@ -1140,3 +1140,16 @@
 - [2027-01-01] Modified: assets/data/unit_sprites.ron — wired sentinel, ravager, arclight, and worker with team: true, cell_px: 256, size: 96.0 (all 12 units & Generals live)
 - [2027-01-01] Modified: src/unit_sprites.rs, src/ground.rs, src/unit_sprites_tests.rs — added client-only Worker looping gather/drill animation (GatherPhase::Harvesting + deposit facing), updated 120-sheet & 33-image on-demand loading tests, added worker_drills_while_harvesting_and_faces_deposit (91/91 lib, 121/121 integration spot-check, 0 clippy warnings)
 - [2027-01-01] Modified: FINDINGS.md, assets/art/design/onus_3d_development.md, assets/art/design/onus_art_handover.md — added F-104 and marked Step 3 Army art complete (next: Step 4 buildings & resources)
+- [2027-01-01] Created: tests/critic_art_review.rs — the critic's tests for the art and controls branch (campaign sheets, input modes, numbering in a used world, late orders, control groups, new-order replays)
+- [2027-01-01] Modified: src/showcase.rs — speed keys change the clock's speed, not the tick length; R resets input modes; T only while the battle runs; test that speed does not change the battle (F-105)
+- [2027-01-01] Modified: src/headless.rs, src/sim/battle.rs, src/sim/replay.rs, src/sim/three.rs — battle setup spawns carry a SpawnSlot, so a battle in a used world is numbered as in a new one (F-105)
+- [2027-01-01] Modified: src/unit_sprites.rs, src/campaign_client.rs — a cleared campaign battle frees its sprite sheets and input modes (F-105)
+- [2027-01-01] Modified: src/input.rs, src/client.rs, src/camera.rs — no train or build keys with Ctrl/Cmd held, no click orders before the start or after the end, reset_battle_input, click timers and camera on real time (F-105)
+- [2027-01-01] Modified: FINDINGS.md, GAMEPLAY_IMPROVEMENT_PLAN.md — F-105, and corrections to F-102, F-103 and the speed keys' description
+- [2027-01-01] Created: tests/critic_art_review_2.rs — Critic test: a middle-mouse drag must settle when the mouse stops
+- [2027-01-01] Modified: src/camera.rs, src/input.rs, src/showcase.rs, src/sim/replay.rs — camera drag reads this frame's cursor, group double-tap and `.` take the camera from the showcase's follow, A and S ignored with Ctrl/Cmd, ordering-key test (F-105)
+- [2027-01-01] Modified: FINDINGS.md — second critic pass added to F-105
+- [2027-01-01] Created: tests/critic_art_review_3.rs — Critic tests: effects of killing blows, death bursts after an escape, groups recalled with a building selected
+- [2027-01-01] Modified: src/battle_fx.rs, src/showcase.rs, src/input.rs, src/client.rs, src/lib.rs, src/campaign_view.rs, src/campaign_client.rs — killing-blow and death effects, safe R with zoom reset, group digits, idle key, mode keys mid-drag, battle view before the battle is cleared, help text (F-105)
+- [2027-01-01] Modified: FINDINGS.md — third critic pass added to F-105
+- [2027-01-01] Modified: src/input.rs, src/battle_fx.rs, src/net.rs, FINDINGS.md — attack orders leave workers out, HP bar and first spark on untouched buildings, protocol version 2 (F-105)

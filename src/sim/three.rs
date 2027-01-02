@@ -514,26 +514,38 @@ pub fn spawn_wells(world: &mut World, a: Vec2, b: Vec2) {
     }
 }
 
+/// How [`hq_frame`] orders a side's HQs: by number, or by the number to come.
+type FrameKey = (
+    Option<crate::sim::replay::SimOrderKey>,
+    Option<crate::sim::replay::FreshOrderKey>,
+);
+
 /// The two HQs a world's wells are laid out between: each side's victory
-/// building (the lowest entity of it, should a side have several). `None`
-/// when a side has none.
+/// building (the first in sim order, should a side have several; before the
+/// first tick, the first that `identify` will number). `None` when a side has
+/// none.
 pub fn hq_frame(world: &mut World) -> Option<(Vec2, Vec2)> {
     let content = world.resource::<Content>().clone();
     let mut q = world.query::<(
         Entity,
         Option<&crate::sim::replay::SimId>,
         Option<&crate::sim::replay::SimBatch>,
+        Option<&crate::sim::replay::SpawnSlot>,
         &Position,
         &Building,
         &Faction,
     )>();
-    let mut best: [Option<(crate::sim::replay::SimOrderKey, Vec2)>; 2] = [None, None];
-    for (e, id, batch, p, b, f) in q.iter(world) {
+    // Before the first tick no building is numbered; after it, all are.
+    let mut best: [Option<(FrameKey, Vec2)>; 2] = [None, None];
+    for (e, id, batch, spawn, p, b, f) in q.iter(world) {
         if !content.buildings.get(b.def).is_some_and(|d| d.victory) {
             continue;
         }
         let s = slot(*f);
-        let key = crate::sim::replay::sim_order_key(id, batch, e);
+        let key = match id {
+            Some(_) => (Some(crate::sim::replay::sim_order_key(id, batch, e)), None),
+            None => (None, Some(crate::sim::replay::fresh_order_key(spawn, e))),
+        };
         if best[s].is_none_or(|(k, _)| key < k) {
             best[s] = Some((key, p.0));
         }
