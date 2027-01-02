@@ -129,7 +129,8 @@ pub struct AttackMoveDest(pub Vec2);
 /// `combat::combat` (the economy owns this unit). A half-claim therefore reaches
 /// none of *those*; a reader ordered before the sweep would see one, so **a new
 /// reader of this component must be ordered after `repair_gather_claims`**
-/// (F-008).
+/// (F-008). Two display files read it as well (`battle_fx.rs`, `unit_sprites.rs`):
+/// they draw in `Update`, after the tick, and decide nothing.
 #[derive(Component)]
 #[require(GatherPhase)]
 pub struct GatherTarget(pub Entity);

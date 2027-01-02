@@ -23,7 +23,7 @@ Real-time 3D is worth its cost only if you want a camera that rotates or tilts, 
 5. **Judge in the game** with `cargo run`: does it read at battle zoom? If not, go back to step 2,
    adjust and rebake. If so, start the next unit with the same camera, light and scale.
 
-All **six Generals** (`general_focus`, `general_logistics`, `general_synthesis`, `general_bulwark`, `general_frenzy`, `general_endurance`) plus **all six ordinary units** (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker` — with neutral-grey `_team` nation-accent layers and looping Worker gather/drill clip) have completed all steps: animated `.blend` files, **120 baked RGBA sheets** (`72` General `3072 × 3072` + `48` unit `2048 × 2048` at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` (`FINDINGS.md`, F-100 S9–S10, F-102, F-104).
+All **six Generals**, **all six ordinary units** (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker`), and **all six buildings & resource nodes** (`building_hq`, `building_foundry`, `building_gene_vats`, `building_aether_spire`, `node_alloy`, `node_ley_well`) have completed all steps: animated `.blend` files, **171 shipped RGBA sheets** (`72` General + `48` unit + `50` base/resource + `1` Ashland ground at `80 px/m`, zero cropping), and live entries in `assets/data/unit_sprites.ron` and `assets/data/base_sprites.ron` (`FINDINGS.md`, F-100 S9–S10, F-101, F-102, F-104, F-106). No coloured squares remain on the battlefield.
 
 ## Model it so it can move
 
@@ -151,7 +151,7 @@ The showcase opens close up on the Ley-Warden, with Bulwarks and Sentinels aroun
 - ~~**Team colour isn’t drawn yet.**~~ **Shipped (2026-12-31, F-102):** units with `team: true` in `unit_sprites.ron` load `_team` sheets tinted dynamically by `nations.ron` `accent` (falling back to `SIDE_COLORS`).
 - **A unit’s first strike has no wind-up**, because nothing in the game announces it.
 - **Coloured squares can overlap sprites** until every unit has art.
-- **Buildings and resources aren’t supported yet.** The sprite player handles units and Generals only.
+- ~~**Buildings and resources aren’t supported yet.**~~ **Resolved (2027-01-01, F-106):** `src/base_sprites.rs` + `assets/data/base_sprites.ron` drive all 4 buildings (`idle`/`work`/`damaged`/`critical`/`ruin` + `_team`), Alloy deposits (`full`/`half`/`low`/`empty`), and ley-wells (`idle`/`held`/`contested` + tinted rune `_team`).
 - **A General is briefly a coloured square when a battle starts.** Sheets load only when a unit takes the field and are freed afterwards, because all 72 together would need 2.5 GiB of graphics memory (`FINDINGS.md`, F-100 S11).
 
 ## What to build next
@@ -160,7 +160,7 @@ Judge the six Generals in battle before modelling anything else. Changing the an
 
 1. ~~**Ground:**~~ **Done (2026-12-31, F-101):** seamless `512 × 512` Ashland tile (`assets/sprites/ground/ashland.png`), placeholder oval shadows, foreshortened `SIDE_COLORS` rings, and unified Y-sorting (`src/ground.rs`).
 2. ~~**Army:**~~ **Done (2027-01-01, F-102, F-104):** all 6 ordinary units (`bulwark`, `ripper`, `sentinel`, `ravager`, `arclight`, `worker`) animated, baked (`256 px`, `base` + `_team`), and wired with Worker gather/drill looping.
-3. **Base:** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well.
+3. ~~**Base:**~~ **Done (2027-01-01, F-106):** HQ, Foundry, Gene-Vats, Aether Spire, Alloy deposit and ley-well (`50` single-row sheets, `src/base_sprites.rs`).
 4. **Effects:** start with the 2× counter hit, which nothing on screen shows today.
 5. ~~**The other five Generals.**~~ **Done (2026-12-31, F-100 S10):** all 6 Generals are animated, baked (`384 px`), and wired in `unit_sprites.ron`.
 

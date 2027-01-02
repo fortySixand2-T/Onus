@@ -93,8 +93,8 @@ pub fn build_showcase_app() -> App {
 const CLOSE_UP: f32 = 0.3;
 /// How fast the clock runs, not how long a tick is: the sim steps by the
 /// tick's length, so another length is another battle (F-105).
-const SPEEDS: [f32; 3] = [0.5, 1.0, 2.0];
-const SPEED_LABELS: [&str; 3] = ["0.5×", "1×", "2×"];
+const PACES: [f32; 3] = [0.5, 1.0, 2.0];
+const PACE_LABELS: [&str; 3] = ["0.5×", "1×", "2×"];
 
 #[derive(Resource)]
 struct FollowWarden(bool);
@@ -158,13 +158,13 @@ fn cycle_speed(
     if keys.just_pressed(KeyCode::BracketLeft) {
         idx = idx.saturating_sub(1);
     } else if keys.just_pressed(KeyCode::BracketRight) {
-        idx = (idx + 1).min(SPEEDS.len() - 1);
+        idx = (idx + 1).min(PACES.len() - 1);
     } else {
         return;
     }
     if idx != speed.0 {
         speed.0 = idx;
-        clock.set_relative_speed(SPEEDS[idx]);
+        clock.set_relative_speed(PACES[idx]);
     }
 }
 
@@ -194,6 +194,7 @@ fn restart_showcase(world: &mut World) {
         world.despawn(e);
     }
     crate::unit_sprites::clear(world);
+    crate::base_sprites::clear(world);
     crate::battle_fx::clear(world);
     crate::client::reset_battle_input(world);
     world.remove_resource::<BattleState>();
@@ -273,7 +274,7 @@ fn show_result(
         None => "\n\nBoth sides lost. Press R to replay.",
     });
     let state_label = if gate.is_open() {
-        SPEED_LABELS[speed.0]
+        PACE_LABELS[speed.0]
     } else {
         "PAUSED"
     };

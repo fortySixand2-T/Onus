@@ -124,6 +124,7 @@ fn attach_placeholder_shadows(
         (
             With<Sprite>,
             Without<UnitAnim>,
+            Without<crate::base_sprites::BuildingAnim>,
             Without<HasPlaceholderShadow>,
             Or<(With<UnitKind>, With<Building>)>,
         ),
@@ -158,7 +159,13 @@ fn attach_placeholder_shadows(
 
 #[allow(clippy::type_complexity)] // Bevy query filter matches repo convention (see ui.rs, unit_sprites.rs)
 fn remove_placeholder_shadows_on_dressed(
-    dressed: Query<(Entity, Option<&Children>), (With<UnitAnim>, With<HasPlaceholderShadow>)>,
+    dressed: Query<
+        (Entity, Option<&Children>),
+        (
+            Or<(With<UnitAnim>, With<crate::base_sprites::BuildingAnim>)>,
+            With<HasPlaceholderShadow>,
+        ),
+    >,
     shadows: Query<(), With<PlaceholderShadow>>,
     mut commands: Commands,
 ) {

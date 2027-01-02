@@ -1536,6 +1536,38 @@ fn the_only_readers_of_the_gather_claim_are_the_three_the_doc_names() {
         "sim/mod.rs",
         "sim/replay.rs",
     ];
+    // The display reads the claim too, to draw the line to a worker's node and
+    // to turn the worker to face it. It runs in `Update`, after the tick, so it
+    // never sees a claim the sweep has not. What earns these two files their
+    // place is asserted: neither joins the tick, gives an order or writes a
+    // claim.
+    let display = ["battle_fx.rs", "unit_sprites.rs"];
+    for file in display {
+        let text = fs::read_to_string(src.join(file)).expect("read a display file");
+        for (i, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            for barred in [
+                "FixedUpdate",
+                "CommandQueue",
+                "&mut GatherTarget",
+                "&mut GatherPhase",
+                "insert(GatherTarget",
+                "insert(GatherPhase",
+                "remove::<GatherTarget",
+                "remove::<GatherPhase",
+            ] {
+                assert!(
+                    !code.contains(barred),
+                    "{file}:{} names `{barred}`: it may read the gather claim \
+                     only while it is display and nothing else: {code}",
+                    i + 1
+                );
+            }
+        }
+    }
     let mut offenders: Vec<String> = Vec::new();
     let mut stack = vec![src.clone()];
     while let Some(dir) = stack.pop() {
@@ -1563,7 +1595,7 @@ fn the_only_readers_of_the_gather_claim_are_the_three_the_doc_names() {
                     || code.contains("&GatherPhase")
                     || code.contains("With<GatherTarget>")
                     || code.contains("With<GatherPhase>");
-                if reads && !allowed.contains(&rel.as_str()) {
+                if reads && !allowed.contains(&rel.as_str()) && !display.contains(&rel.as_str()) {
                     offenders.push(format!("{rel}:{}: {}", i + 1, code));
                 }
             }

@@ -8555,6 +8555,58 @@ A third pass found five more, fixed here with the notes the second had left:
 Also: `.` skips walking workers, double-tapping a group that holds a building trains nothing, and A or a build
 key during a box drag is ignored. Each has a test in `src/input.rs`.
 
+## F-106 — Step 4 Base & Resources art + sprite player (`50` new sheets, zero colored squares left)
+
+**1. Single-row structure baker (`assets/art/blender/onus-base/bake_base.py`).**
+- Shares exact camera, lighting, scale, and PNG writer constants with `bake_sprites.py` (`80 px/m`,
+  55° orthographic elevation, origin `1/3` up cell, `filter_size: 1.4`, `taa_render_samples: 24`,
+  `Standard` transform, key/fill suns), rendering **1 row only** (`DIRS = 1`, front `-Y`) with
+  `base` + optional `team` holdout layers.
+
+**2. Six models built, exported (`.glb`), animated (`.blend`), and baked (`50 / 50` zero crop).**
+- **`building_hq`** (`640 px`, `4,060` tris, 9 parts): neutral octagonal stepped keep, rotating warm
+  beacon, sliding gate doors on `work`, tilted beacon/askew panels on `critical`, crumbled rubble
+  `ruin`. Margins (`base / _team`): `65–89 / 43–141 px`.
+- **`building_foundry`** (`512 px`, `3,396` tris, 6 parts): dark-iron hall, twin leaning rear
+  chimneys, drop hammer slam on `work`, side toothed brass gear, collapsed chimney/gear `ruin`.
+  Margins (`base / _team`): `59–86 / 83–139 px`.
+- **`building_gene_vats`** (`512 px`, `3,510` tris, 7 parts): organic chitin root base, three
+  glowing acid-lime pods inside curved ivory bone ribs, muscular front opening, staggered pulse &
+  twitching `work`, splintered ribs/deflated pods `critical`. Margins (`base / _team`):
+  `70–88 / 110–153 px`.
+- **`building_aether_spire`** (`512 px`, `2,092` tris, 10 parts): split alabaster/gold prongs,
+  visible gap with hovering violet diamond crystal, thick tilted gold ring (`minor_r = 0.075 m`),
+  3 orbiting shards. Margins (`base / _team`): `74–77 / 145 px` (`ruin_team` tucked inside ruin plinth).
+- **`node_alloy`** (`384 px`, `634` tris, 4 parts, no `_team`): chunky golden metal slabs bursting
+  from dark rock across 4 still depletion states (`full`, `half`, `low`, `empty`). Margin: `63 px`.
+- **`node_ley_well`** (`384 px`, `1,772` tris, 8 parts): broken 7-stone ring with top-facing rune
+  `_team` plates, rising violet fissure column, 5 floating shards (`idle`, `held`, `contested`).
+  Margins (`base / _team`): `34 / 81 px`.
+
+**3. Client-only base/resource sprite player (`src/base_sprites.rs`, `assets/data/base_sprites.ron`).**
+- Lazy on-demand loading (`BaseArt::request_building/request_alloy/request_well`), `release_unused`
+  (keeping sheets for standing `BuildingRuin(def)`), `release_all` on campaign `clear_field`, and
+  `clear` on restart/teardown.
+- `BuildingAnim` switches `Idle`/`Work`/`Damaged` (`< 2/3` HP)/`Critical` (`< 1/3` HP) and leaves a
+  1-frame `BuildingRuin` at `LYING_Z`; `AlloyNodeAnim` shrinks across `Full`/`Half`/`Low`/`Empty`;
+  `LeyWellAnim` switches `Idle`/`Held`/`Contested` and tints only its rune `BaseTeamLayer` with
+  `well_color`. `building_team_color` uses nation accent during `PickPhase::Picking` so roofs never
+  jump colour on match start.
+- Wired into `src/lib.rs`, `src/campaign_view.rs`, `src/campaign_client.rs`, `src/showcase.rs`,
+  `src/ui.rs` (`tint_buildings` / `show_wells` skip dressed sprites while preserving fallback for
+  undressed tests), `src/ground.rs` (no double shadows), and `src/battle_fx.rs` (HP bar positioned
+  above roof via `BaseArt::building_size`).
+
+**4. Verification (`art4-base-resources`, `171` total shipped sheets).**
+- `cargo test --offline --lib`: **106/106 passed** (7 new `base_sprites` tests including all 50 PNG
+  size checks and skirmish `StateHashLog` equality with/without base sprites).
+- Integration Batch 1 (`c2_client` 7/7, `c3_client` 6/6, `c6_live` 39/39, `m5_replay` 66/66):
+  **118/118 passed**.
+- Integration Batch 2 (`critic_art_review` 10/10, `critic_art_review_2` 1/1, `critic_art_review_3`
+  5/5, `critic_b2_ac4` 16/16): **32/32 passed**, zero golden drift.
+- `cargo clippy --offline --all-targets -- -D warnings`: **0 warnings**.
+- `cargo build --offline --bin onus`: succeeded.
+
 And from the reviews' other notes: an attack order on a mixed selection goes to those who can attack, so the
 workers keep gathering; a building that has never been hit shows its HP bar and its first hit spark;
 `net::PROTOCOL_VERSION` is 2, as an older build cannot read `AttackTarget` or `Stop`. `LOG_FORMAT_VERSION`

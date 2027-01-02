@@ -1,0 +1,29 @@
+// Which buildings and resource nodes are drawn from baked single-row sprite
+// sheets (src/base_sprites.rs). Presentation only: the sim never reads this
+// file. Any structure not listed, or whose sheets have not loaded, keeps its
+// coloured square.
+//
+// Asset files live in assets/sprites/<asset>/<asset>_<clip>[_team].png
+// (1 row, front -Y, baked at 80 px/m by assets/art/blender/onus-base/bake_base.py):
+//   buildings: idle(8), work(8), damaged(8), critical(8), ruin(1) (+ _team)
+//   alloy:     full(1), half(1), low(1), empty(1)                 (no _team)
+//   ley_well:  idle(8), held(8), contested(8)                     (+ _team)
+(
+    buildings: [
+        (building: "hq",           asset: "building_hq",           cell_px: 640, size: 160.0, shadow: (92.0, 50.0)),
+        (building: "foundry",      asset: "building_foundry",      cell_px: 512, size: 128.0, shadow: (76.0, 42.0)),
+        (building: "gene_vats",    asset: "building_gene_vats",    cell_px: 512, size: 128.0, shadow: (76.0, 42.0)),
+        (building: "aether_spire", asset: "building_aether_spire", cell_px: 512, size: 128.0, shadow: (64.0, 36.0)),
+    ],
+    alloy: (asset: "node_alloy", cell_px: 384, size: 96.0, shadow: (56.0, 30.0)),
+    ley_well: (asset: "node_ley_well", cell_px: 384, size: 96.0),
+    rates: (
+        idle: 6.0,
+        work: 10.0,
+        damaged: 8.0,
+        critical: 10.0,
+        well_idle: 6.0,
+        well_held: 10.0,
+        well_contested: 14.0,
+    ),
+)

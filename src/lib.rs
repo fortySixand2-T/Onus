@@ -24,6 +24,7 @@ use std::path::Path;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 
+pub mod base_sprites;
 pub mod batch;
 pub mod battle_fx;
 pub mod camera;
@@ -122,6 +123,7 @@ pub fn build_app() -> App {
         );
     ground::add_ground(&mut app);
     unit_sprites::add_unit_sprites(&mut app);
+    base_sprites::add_base_sprites(&mut app);
     camera::add_battle_camera(&mut app);
     app.configure_sets(Update, camera::BattleCameraSet.run_if(client::match_started));
     battle_fx::add_battle_fx(&mut app);

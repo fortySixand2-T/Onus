@@ -78,6 +78,7 @@ pub fn add_battle_view(app: &mut App) {
         .init_resource::<crate::client::IdleWorkerCycle>()
         .configure_sets(Update, GroundLayer.in_set(BattleView))
         .configure_sets(Update, UnitSprites.in_set(BattleView))
+        .configure_sets(Update, crate::base_sprites::BaseSprites.in_set(BattleView))
         .configure_sets(Update, crate::camera::BattleCameraSet.in_set(BattleView))
         .configure_sets(Update, crate::battle_fx::BattleFx.in_set(BattleView))
         .add_systems(
@@ -105,6 +106,7 @@ pub fn add_battle_view(app: &mut App) {
         );
     add_ground(app);
     add_unit_sprites(app);
+    crate::base_sprites::add_base_sprites(app);
     crate::camera::add_battle_camera(app);
     crate::battle_fx::add_battle_fx(app);
 }

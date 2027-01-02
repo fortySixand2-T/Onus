@@ -652,7 +652,7 @@ mod tests {
             .init_resource::<IdleWorkerCycle>()
             .init_resource::<CommandQueue>()
             .insert_resource(Content::load_default().unwrap())
-            .init_resource::<Stockpiles>()
+            .insert_resource(Stockpiles::starting(0))
             .add_systems(
                 Update,
                 (selection, emit_commands, emit_build_commands, control_groups_and_idle).chain(),
@@ -956,16 +956,14 @@ mod tests {
             let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
             mouse.release(MouseButton::Right);
             mouse.clear();
-            let mut queue = app.world_mut().resource_mut::<CommandQueue>();
-            let order = queue.0.front().expect("an order").order().clone();
-            *queue = CommandQueue::default();
-            order
+            std::mem::take(&mut *app.world_mut().resource_mut::<CommandQueue>())
         };
-        match right_click(&mut app) {
-            Order::AttackTarget { units, target } => assert_eq!((units, target), (vec![r], foe)),
+        match right_click(&mut app).0.front().expect("an order").order() {
+            Order::AttackTarget { units, target } => assert_eq!((units.as_slice(), *target), (&[r][..], foe)),
             other => panic!("{other:?}"),
         }
         app.world_mut().entity_mut(r).remove::<Selected>();
-        assert!(matches!(right_click(&mut app), Order::MoveTo { .. }));
+        let orders = right_click(&mut app);
+        assert!(matches!(orders.0.front().unwrap().order(), Order::MoveTo { .. }));
     }
 }

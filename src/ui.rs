@@ -263,11 +263,15 @@ pub fn update_nation_labels(
 
 /// Every building wears its side's nation colour (no nation: the neutral
 /// building colour, as before C2).
+#[allow(clippy::type_complexity)]
 pub fn tint_buildings(
     content: Res<Content>,
     pick: Res<NationPick>,
     rules: Option<Res<crate::sim::nation::NationRules>>,
-    mut buildings: Query<(&Faction, &mut Sprite), With<Building>>,
+    mut buildings: Query<
+        (&Faction, &mut Sprite),
+        (With<Building>, Without<crate::base_sprites::BuildingAnim>),
+    >,
 ) {
     for (faction, mut sprite) in &mut buildings {
         let colour = nation_color(&content, shown_nation(&pick, rules.as_deref(), *faction));
@@ -283,17 +287,18 @@ pub fn tint_buildings(
 /// wells render-free, so the first sight of one gives it a sprite; after that
 /// only the colour follows the sim's `WellState`. Reads the sim; changes none
 /// of it.
+#[allow(clippy::type_complexity)]
 pub fn show_wells(
     mut commands: Commands,
     content: Res<Content>,
     rules: Option<Res<crate::sim::nation::NationRules>>,
-    mut wells: Query<(Entity, &Position, &LeyWell, Option<&mut Sprite>)>,
+    mut wells: Query<(Entity, &Position, &LeyWell, Option<&mut Sprite>, Has<crate::base_sprites::LeyWellAnim>)>,
 ) {
-    for (e, pos, well, sprite) in &mut wells {
+    for (e, pos, well, sprite, dressed) in &mut wells {
         let colour = well_color(&content, rules.as_deref(), well.state());
         match sprite {
             Some(mut s) => {
-                if s.color != colour {
+                if !dressed && s.color != colour {
                     s.color = colour;
                 }
             }

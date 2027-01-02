@@ -465,6 +465,7 @@ fn tick_and_draw_battle_fx(
 fn draw_health_bars(
     mut gizmos: Gizmos,
     art: Option<Res<UnitArt>>,
+    base_art: Option<Res<crate::base_sprites::BaseArt>>,
     auras: Option<Res<AuraField>>,
     content: Res<Content>,
     entities: Query<(
@@ -490,8 +491,12 @@ fn draw_health_bars(
         if !damaged && !is_gen && !is_bldg && !is_sel {
             continue;
         }
-        let (width, y_off) = if is_bldg {
-            (54.0, BUILDING_SIZE * 0.72)
+        let (width, y_off) = if let Some(b) = building {
+            if let Some(sz) = base_art.as_deref().and_then(|ba| ba.building_size(b.def)) {
+                (58.0, sz * 0.56)
+            } else {
+                (54.0, BUILDING_SIZE * 0.72)
+            }
         } else if is_gen {
             (48.0, 62.0)
         } else if let (Some(a), Some(d)) = (art.as_deref(), def) {
